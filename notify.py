@@ -15,7 +15,10 @@ def send_email(subject, html):
         },
         timeout=30,
     )
-    response.raise_for_status()
+    if not response.ok:
+        raise RuntimeError(
+            f"Resend rejected the email ({response.status_code}): {response.text}"
+        )
 
 
 if __name__ == "__main__":

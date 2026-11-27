@@ -41,6 +41,7 @@ jobs:
         run: uv run pipeline.py > /dev/null
 
       - name: Save database
+        if: ${{ !cancelled() }}
         working-directory: data
         run: |
           git config user.name "${{ github.repository_owner }}"
