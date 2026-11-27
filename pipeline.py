@@ -1,7 +1,10 @@
+import html
+import os
 import time
 
 from extract import extract_details
 from job_store import add_job, init_db, is_known
+from notify import send_email
 from score import score_job
 from search import search_jobs
 
@@ -20,8 +23,9 @@ QUERIES = {
 }
 
 DACH_COUNTRIES = {"DE", "AT", "CH"}
-SECONDS_BETWEEN_MODEL_CALLS = 4
+SECONDS_BETWEEN_MODEL_CALLS = 1
 MIN_SCORE_TO_SHOW = 5
+MIN_SCORE_TO_NOTIFY = 6
 
 
 def process_job(job, category):
@@ -112,6 +116,43 @@ def print_report(new_jobs):
             print(f"   {job['url']}")
 
 
+def build_email_html(jobs):
+    parts = []
+    for category in QUERIES:
+        category_jobs = sorted(
+            [job for job in jobs if job["category"] == category],
+            key=lambda job: job["fit_score"],
+            reverse=True,
+        )
+        if not category_jobs:
+            continue
+        parts.append(f"<h2>{html.escape(category.capitalize())}</h2>")
+        for job in category_jobs:
+            parts.append(
+                "<p>"
+                f"<b>{job['fit_score']}/10 &nbsp; "
+                f'<a href="{html.escape(job["url"])}">{html.escape(job["title"])}</a></b><br>'
+                f"{html.escape(job['company'])} | {html.escape(job['location'] or 'location unknown')} | "
+                f"{html.escape(job['salary'] or 'salary not stated')} | posted {html.escape(job['posted_date'] or 'unknown')}<br>"
+                f"<i>{html.escape(job['fit_reason'])}</i>"
+                "</p>"
+            )
+    return "\n".join(parts)
+
+
+def notify(new_jobs):
+    if not os.environ.get("RESEND_API_KEY") or not os.environ.get("NOTIFY_EMAIL"):
+        print("\nNo email settings found, skipping notification.")
+        return
+    good_jobs = [job for job in new_jobs if job["fit_score"] >= MIN_SCORE_TO_NOTIFY]
+    if not good_jobs:
+        print("\nNo new jobs above the notification threshold, no email sent.")
+        return
+    subject = f"job-agent: {len(good_jobs)} new matching job{'s' if len(good_jobs) != 1 else ''}"
+    send_email(subject, build_email_html(good_jobs))
+    print(f"\nNotification sent for {len(good_jobs)} jobs.")
+
+
 def main():
     init_db()
     new_jobs = []
@@ -123,6 +164,7 @@ def main():
                 if result:
                     new_jobs.append(result)
     print_report(new_jobs)
+    notify(new_jobs)
 
 
 if __name__ == "__main__":
