@@ -2,12 +2,14 @@ import html
 import os
 import time
 
+from careers import fetch_career_jobs
 from extract import extract_details
-from job_store import add_job, init_db, is_known, set_job_status
+from job_store import add_job, init_db, is_known
 from notify import send_email
 from score import score_job
 from search import search_jobs
-from notion_store import add_job_page, fetch_statuses
+from notion_store import add_job_page
+from notion_sync import sync_from_notion
 
 QUERIES = {
     "science": [
@@ -33,20 +35,6 @@ def notion_enabled():
     return bool(
         os.environ.get("NOTION_TOKEN") and os.environ.get("NOTION_DATA_SOURCE_ID")
     )
-
-
-def sync_statuses_from_notion():
-    if not notion_enabled():
-        return
-    try:
-        statuses = fetch_statuses()
-    except Exception as error:
-        print(f"! notion sync failed: {error}")
-        return
-    changed = 0
-    for url, status in statuses.items():
-        changed += set_job_status(url, status)
-    print(f"Synced {changed} status change(s) from Notion")
 
 
 def process_job(job, category):
@@ -192,7 +180,7 @@ def notify(new_jobs):
 
 def main():
     init_db()
-    sync_statuses_from_notion()
+    sync_from_notion()
     new_jobs = []
     for category, queries in QUERIES.items():
         for query in queries:
@@ -201,6 +189,11 @@ def main():
                 result = process_job(job, category)
                 if result:
                     new_jobs.append(result)
+    print("\n[career boards] Fetching jobs directly from company career pages")
+    for category, job in fetch_career_jobs():
+        result = process_job(job, category)
+        if result:
+            new_jobs.append(result)
     print_report(new_jobs)
     notify(new_jobs)
 

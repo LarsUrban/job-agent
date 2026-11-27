@@ -1,0 +1,316 @@
+"""Fetch open positions directly from the career boards of target companies.
+
+Supported applicant tracking systems (ATS) are Greenhouse, Lever, Ashby,
+Personio and SmartRecruiters. Every job is returned in the same format as
+search.search_jobs, so the pipeline can process both sources the same way.
+Postings with a known location outside Germany, Austria and Switzerland are
+dropped here already, to save model calls later.
+
+Usage for a quick test:
+    uv run careers.py
+"""
+
+import re
+from datetime import UTC, datetime
+from xml.etree import ElementTree
+
+import requests
+from markdownify import markdownify
+
+TIMEOUT_SECONDS = 30
+MAX_TEXT_CHARACTERS = 3000
+SMARTRECRUITERS_PAGE_SIZE = 100
+
+CAREER_BOARDS = [
+    {"company": "IQM", "ats": "lever", "slug": "iqm", "category": "science"},
+    {
+        "company": "Kipu Quantum",
+        "ats": "personio",
+        "slug": "kipu-quantum",
+        "category": "science",
+    },
+    {
+        "company": "Aignostics",
+        "ats": "personio",
+        "slug": "aignostics",
+        "category": "science",
+    },
+    {"company": "Cradle", "ats": "ashby", "slug": "cradlebio", "category": "science"},
+    {
+        "company": "Lonza",
+        "ats": "smartrecruiters",
+        "slug": "lonza",
+        "category": "science",
+    },
+    {
+        "company": "Roland Berger",
+        "ats": "smartrecruiters",
+        "slug": "rolandberger",
+        "category": "consulting",
+    },
+]
+
+DACH_COUNTRY_CODES = {"de", "at", "ch"}
+DACH_KEYWORDS = [
+    "germany",
+    "deutschland",
+    "austria",
+    "österreich",
+    "switzerland",
+    "schweiz",
+    "suisse",
+    "munich",
+    "münchen",
+    "garching",
+    "martinsried",
+    "berlin",
+    "hamburg",
+    "frankfurt",
+    "düsseldorf",
+    "cologne",
+    "köln",
+    "stuttgart",
+    "karlsruhe",
+    "heidelberg",
+    "mannheim",
+    "mainz",
+    "darmstadt",
+    "vienna",
+    "wien",
+    "zurich",
+    "zürich",
+    "basel",
+    "bern",
+    "geneva",
+    "genève",
+    "lausanne",
+    "visp",
+]
+
+
+def is_dach_location(location_text, country_code=""):
+    """Return False only if the location is known and clearly outside DACH."""
+    if country_code:
+        return country_code.lower() in DACH_COUNTRY_CODES
+    if not location_text:
+        return True
+    location_lower = location_text.lower()
+    return any(keyword in location_lower for keyword in DACH_KEYWORDS)
+
+
+def html_to_text(html_text):
+    text = markdownify(html_text or "")
+    return re.sub(r"\n{3,}", "\n\n", text).strip()
+
+
+def build_job(title, url, posted_date, company, location, description):
+    """Return a job dict in the format used by search.search_jobs."""
+    text = f"Company: {company}\nLocation: {location or 'unknown'}\n\n{description}"
+    return {
+        "title": title,
+        "url": url,
+        "posted_date": (posted_date or "")[:10],
+        "text": text[:MAX_TEXT_CHARACTERS],
+    }
+
+
+def get_json(url, params=None):
+    response = requests.get(url, params=params, timeout=TIMEOUT_SECONDS)
+    response.raise_for_status()
+    return response.json()
+
+
+def fetch_greenhouse(board):
+    data = get_json(
+        f"https://boards-api.greenhouse.io/v1/boards/{board['slug']}/jobs",
+        params={"content": "true"},
+    )
+    jobs = []
+    for posting in data.get("jobs", []):
+        location = (posting.get("location") or {}).get("name") or ""
+        if not is_dach_location(location):
+            continue
+        jobs.append(
+            build_job(
+                posting.get("title") or "",
+                posting["absolute_url"],
+                posting.get("updated_at"),
+                board["company"],
+                location,
+                html_to_text(posting.get("content")),
+            )
+        )
+    return jobs
+
+
+def fetch_lever(board):
+    postings = get_json(
+        f"https://api.lever.co/v0/postings/{board['slug']}",
+        params={"mode": "json"},
+    )
+    jobs = []
+    for posting in postings:
+        location = (posting.get("categories") or {}).get("location") or ""
+        if not is_dach_location(location, posting.get("country") or ""):
+            continue
+        created_at = posting.get("createdAt")
+        posted_date = (
+            datetime.fromtimestamp(created_at / 1000, tz=UTC).date().isoformat()
+            if created_at
+            else ""
+        )
+        sections = [posting.get("descriptionPlain") or ""]
+        for section in posting.get("lists") or []:
+            sections.append(section.get("text") or "")
+            sections.append(html_to_text(section.get("content")))
+        sections.append(posting.get("additionalPlain") or "")
+        jobs.append(
+            build_job(
+                posting.get("text") or "",
+                posting["hostedUrl"],
+                posted_date,
+                board["company"],
+                location,
+                "\n".join(section for section in sections if section),
+            )
+        )
+    return jobs
+
+
+def fetch_ashby(board):
+    data = get_json(f"https://api.ashbyhq.com/posting-api/job-board/{board['slug']}")
+    jobs = []
+    for posting in data.get("jobs", []):
+        if posting.get("isListed") is False:
+            continue
+        location = posting.get("location") or ""
+        postal_address = (posting.get("address") or {}).get("postalAddress") or {}
+        country = postal_address.get("addressCountry") or ""
+        # Ashby gives the country as a name (for example "Germany"), not as a code.
+        if not is_dach_location(f"{location} {country}".strip()):
+            continue
+        jobs.append(
+            build_job(
+                posting.get("title") or "",
+                posting["jobUrl"],
+                posting.get("publishedAt"),
+                board["company"],
+                location,
+                posting.get("descriptionPlain") or "",
+            )
+        )
+    return jobs
+
+
+def fetch_personio(board):
+    response = None
+    for domain in ("de", "com"):
+        candidate = requests.get(
+            f"https://{board['slug']}.jobs.personio.{domain}/xml",
+            timeout=TIMEOUT_SECONDS,
+        )
+        if candidate.status_code == 200 and "<workzag-jobs" in candidate.text:
+            response = candidate
+            break
+    if response is None:
+        raise RuntimeError(f"no Personio feed found for '{board['slug']}'")
+
+    jobs = []
+    for position in ElementTree.fromstring(response.content).findall("position"):
+        location = position.findtext("office") or ""
+        if not is_dach_location(location):
+            continue
+        sections = []
+        for description in position.iter("jobDescription"):
+            sections.append(description.findtext("name") or "")
+            sections.append(html_to_text(description.findtext("value")))
+        job_id = position.findtext("id")
+        jobs.append(
+            build_job(
+                position.findtext("name") or "",
+                f"https://{board['slug']}.jobs.personio.{domain}/job/{job_id}",
+                position.findtext("createdAt"),
+                board["company"],
+                location,
+                "\n".join(section for section in sections if section),
+            )
+        )
+    return jobs
+
+
+def fetch_smartrecruiters(board):
+    base_url = f"https://api.smartrecruiters.com/v1/companies/{board['slug']}/postings"
+    postings = []
+    offset = 0
+    while True:
+        data = get_json(
+            base_url, params={"limit": SMARTRECRUITERS_PAGE_SIZE, "offset": offset}
+        )
+        page = data.get("content", [])
+        postings.extend(page)
+        offset += len(page)
+        if not page or offset >= data.get("totalFound", 0):
+            break
+
+    jobs = []
+    for posting in postings:
+        location_data = posting.get("location") or {}
+        location = ", ".join(
+            part
+            for part in (location_data.get("city"), location_data.get("country"))
+            if part
+        )
+        if not is_dach_location(location, location_data.get("country") or ""):
+            continue
+        # The list does not contain the description, so fetch it per posting.
+        details = get_json(f"{base_url}/{posting['id']}")
+        sections = ((details.get("jobAd") or {}).get("sections")) or {}
+        description = "\n\n".join(
+            html_to_text(section.get("text"))
+            for section in sections.values()
+            if isinstance(section, dict)
+        )
+        url = (
+            details.get("postingUrl")
+            or f"https://jobs.smartrecruiters.com/{board['slug']}/{posting['id']}"
+        )
+        jobs.append(
+            build_job(
+                posting.get("name") or "",
+                url,
+                posting.get("releasedDate"),
+                board["company"],
+                location,
+                description,
+            )
+        )
+    return jobs
+
+
+ATS_FETCHERS = {
+    "greenhouse": fetch_greenhouse,
+    "lever": fetch_lever,
+    "ashby": fetch_ashby,
+    "personio": fetch_personio,
+    "smartrecruiters": fetch_smartrecruiters,
+}
+
+
+def fetch_career_jobs():
+    """Return a list of (category, job) pairs from all career boards."""
+    results = []
+    for board in CAREER_BOARDS:
+        try:
+            jobs = ATS_FETCHERS[board["ats"]](board)
+        except Exception as error:
+            print(f"! career board {board['company']} failed: {error}")
+            continue
+        print(f"Career board {board['company']}: {len(jobs)} DACH job(s)")
+        results.extend((board["category"], job) for job in jobs)
+    return results
+
+
+if __name__ == "__main__":
+    for category, job in fetch_career_jobs():
+        print(f"[{category}] {job['posted_date'] or '----------'}  {job['title']}")
+        print(f"   {job['url']}")
