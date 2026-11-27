@@ -32,10 +32,14 @@ def init_db():
             )
             """
         )
-        existing_columns = [row[1] for row in connection.execute("PRAGMA table_info(jobs)")]
+        existing_columns = [
+            row[1] for row in connection.execute("PRAGMA table_info(jobs)")
+        ]
         for column, column_type in EXTRA_COLUMNS.items():
             if column not in existing_columns:
-                connection.execute(f"ALTER TABLE jobs ADD COLUMN {column} {column_type}")
+                connection.execute(
+                    f"ALTER TABLE jobs ADD COLUMN {column} {column_type}"
+                )
 
 
 def normalize_company(company):
@@ -55,8 +59,13 @@ def is_known(url, title="", company=""):
         if not title or not company:
             return False
         key = (normalize_company(company), normalize_title(title))
-        for stored_title, stored_company in connection.execute("SELECT title, company FROM jobs"):
-            if (normalize_company(stored_company), normalize_title(stored_title)) == key:
+        for stored_title, stored_company in connection.execute(
+            "SELECT title, company FROM jobs"
+        ):
+            if (
+                normalize_company(stored_company),
+                normalize_title(stored_title),
+            ) == key:
                 return True
     return False
 

@@ -1,0 +1,45 @@
+name: Daily job search
+
+on:
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+
+jobs:
+  run-pipeline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v4
+
+      - name: Check out data repository
+        uses: actions/checkout@v4
+        with:
+          repository: LarsUrban/job-agent-data
+          token: ${{ secrets.DATA_REPO_TOKEN }}
+          path: data
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v6
+
+      - name: Write candidate profile
+        env:
+          CANDIDATE_PROFILE: ${{ secrets.CANDIDATE_PROFILE }}
+        run: printf '%s' "$CANDIDATE_PROFILE" > candidate_profile.md
+
+      - name: Run pipeline
+        env:
+          EXA_API_KEY: ${{ secrets.EXA_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          JOB_DB_PATH: data/jobs.db
+        run: uv run pipeline.py > /dev/null
+
+      - name: Save database
+        working-directory: data
+        run: |
+          git config user.name "Lars Urban"
+          git config user.email "41161774+LarsUrban@users.noreply.github.com"
+          git add jobs.db
+          git diff --cached --quiet || git commit -m "Update job database $(date -u +%Y-%m-%d)"
+          git push

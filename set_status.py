@@ -25,13 +25,19 @@ with sqlite3.connect(DB_PATH) as connection:
 
     for number, (url, title, company) in enumerate(matches, start=1):
         print(f"{number}. {title} | {company}")
-    answer = input(f"Set status '{new_status}' for which numbers? (e.g. 1,3 or 'all'): ").strip()
+    answer = input(
+        f"Set status '{new_status}' for which numbers? (e.g. 1,3 or 'all'): "
+    ).strip()
 
     if answer == "all":
         selected = matches
     else:
-        selected = [matches[int(part) - 1] for part in answer.split(",") if part.strip()]
+        selected = [
+            matches[int(part) - 1] for part in answer.split(",") if part.strip()
+        ]
 
     for url, title, company in selected:
-        connection.execute("UPDATE jobs SET status = ? WHERE url = ?", (new_status, url))
+        connection.execute(
+            "UPDATE jobs SET status = ? WHERE url = ?", (new_status, url)
+        )
         print(f"   {title} | {company} -> {new_status}")
