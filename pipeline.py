@@ -3,10 +3,11 @@ import os
 import time
 
 from extract import extract_details
-from job_store import add_job, init_db, is_known
+from job_store import add_job, init_db, is_known, set_job_status
 from notify import send_email
 from score import score_job
 from search import search_jobs
+from notion_store import add_job_page, fetch_statuses
 
 QUERIES = {
     "science": [
@@ -26,6 +27,26 @@ DACH_COUNTRIES = {"DE", "AT", "CH"}
 SECONDS_BETWEEN_MODEL_CALLS = 1
 MIN_SCORE_TO_SHOW = 5
 MIN_SCORE_TO_NOTIFY = 6
+
+
+def notion_enabled():
+    return bool(
+        os.environ.get("NOTION_TOKEN") and os.environ.get("NOTION_DATA_SOURCE_ID")
+    )
+
+
+def sync_statuses_from_notion():
+    if not notion_enabled():
+        return
+    try:
+        statuses = fetch_statuses()
+    except Exception as error:
+        print(f"! notion sync failed: {error}")
+        return
+    changed = 0
+    for url, status in statuses.items():
+        changed += set_job_status(url, status)
+    print(f"Synced {changed} status change(s) from Notion")
 
 
 def process_job(job, category):
@@ -82,17 +103,28 @@ def process_job(job, category):
 
     if status != "new":
         return None
-    return {
+
+    new_job = {
         "title": title,
         "company": company,
         "location": location,
         "salary": salary,
         "posted_date": posted_date,
+        "first_seen": time.strftime("%Y-%m-%d"),
+        "status": "new",
         "url": job["url"],
         "category": category,
         "fit_score": fit_score or 0,
         "fit_reason": fit_reason or "",
     }
+
+    if notion_enabled():
+        try:
+            add_job_page(new_job)
+        except Exception as error:
+            print(f"   ! notion failed: {error}")
+
+    return new_job
 
 
 def print_report(new_jobs):
@@ -118,6 +150,11 @@ def print_report(new_jobs):
 
 def build_email_html(jobs):
     parts = []
+    notion_url = os.environ.get("NOTION_DATABASE_URL")
+    if notion_url:
+        parts.append(
+            f'<p><a href="{html.escape(notion_url)}"><b>Open all jobs in Notion</b></a></p>'
+        )
     for category in QUERIES:
         category_jobs = sorted(
             [job for job in jobs if job["category"] == category],
@@ -155,6 +192,7 @@ def notify(new_jobs):
 
 def main():
     init_db()
+    sync_statuses_from_notion()
     new_jobs = []
     for category, queries in QUERIES.items():
         for query in queries:

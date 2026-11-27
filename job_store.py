@@ -104,3 +104,12 @@ def add_job(
                 fit_reason,
             ),
         )
+
+
+def set_job_status(url, status):
+    with sqlite3.connect(DB_PATH) as connection:
+        cursor = connection.execute(
+            "UPDATE jobs SET status = ? WHERE url = ? AND status != ?",
+            (status, url, status),
+        )
+        return cursor.rowcount
