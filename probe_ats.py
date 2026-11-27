@@ -1,16 +1,20 @@
 """Find out which applicant tracking system (ATS) each target company uses.
 
 For every company, a few candidate board names (slugs) are tried against the
-public job APIs of Greenhouse, Lever, Ashby, Personio and SmartRecruiters.
-Every hit is printed with the number of open postings found.
+public job APIs of Greenhouse, Lever, Ashby, Personio, SmartRecruiters,
+Workable and Recruitee. Every hit is printed with the number of open postings
+found. Companies that are already set up in careers.py are not listed here.
 
 Usage:
     uv run probe_ats.py
 """
 
+from concurrent.futures import ThreadPoolExecutor
+
 import requests
 
 TIMEOUT_SECONDS = 10
+PARALLEL_COMPANIES = 8
 HEADERS = {"User-Agent": "job-agent ATS probe"}
 
 TARGET_COMPANIES = {
@@ -23,7 +27,6 @@ TARGET_COMPANIES = {
     "Merck KGaA": ["merckgroup", "merck", "merckkgaa"],
     "Heraeus": ["heraeus"],
     "Clariant": ["clariant"],
-    "Lonza": ["lonza"],
     # Pharma
     "Roche": ["roche"],
     "Novartis": ["novartis"],
@@ -34,8 +37,8 @@ TARGET_COMPANIES = {
     "Sanofi": ["sanofi"],
     "Siemens Healthineers": ["siemenshealthineers", "siemens-healthineers"],
     # Biotech
-    "Tubulis": ["tubulis"],
-    "Proteros": ["proteros"],
+    "Tubulis": ["tubulis", "tubulis-gmbh"],
+    "Proteros": ["proteros", "proteros-biostructures"],
     "ITM Isotope Technologies Munich": ["itm", "itm-radiopharma", "itmradiopharma"],
     "BioNTech": ["biontech"],
     "Evotec": ["evotec"],
@@ -48,22 +51,42 @@ TARGET_COMPANIES = {
     "Quantistry": ["quantistry"],
     "Schrodinger": ["schrodinger", "schrodingerinc"],
     "Dassault Systemes (BIOVIA)": ["dassaultsystemes", "3ds"],
-    "IQM": ["iqm", "iqmquantumcomputers", "meetiqm"],
-    "planqc": ["planqc"],
-    "Kipu Quantum": ["kipuquantum", "kipu-quantum"],
-    "Aignostics": ["aignostics"],
-    "Cradle": ["cradle", "cradlebio"],
+    "planqc": ["planqc", "planqc-gmbh"],
     # Consulting
-    "Roland Berger": ["rolandberger", "roland-berger"],
     "d-fine": ["dfine", "d-fine"],
-    "Oliver Wyman": ["oliverwyman", "oliver-wyman"],
-    "Kearney": ["kearney"],
-    "Strategy&": ["strategyand"],
+    "Oliver Wyman": ["oliverwymangroup", "marshmclennan"],
+    "Kearney": ["kearney", "atkearney"],
+    "Strategy&": ["strategyand", "pwc"],
     "Simon-Kucher": ["simonkucher", "simon-kucher"],
     "Catenion": ["catenion"],
     "ZS Associates": ["zsassociates", "zs"],
     "Putnam": ["putnam", "putnamassociates"],
     "Alcimed": ["alcimed"],
+    # GPU, HPC and simulation software
+    "NVIDIA": ["nvidia"],
+    "AMD": ["amd"],
+    "Intel": ["intel"],
+    "Synopsys": ["synopsys"],
+    "Cadence": ["cadence", "cadencedesign"],
+    "MathWorks": ["mathworks"],
+    # AI labs and AI companies
+    "Google": ["google"],
+    "Google DeepMind": ["deepmind", "googledeepmind"],
+    "Anthropic": ["anthropic"],
+    "OpenAI": ["openai"],
+    "Microsoft": ["microsoft"],
+    "IBM Research": ["ibm"],
+    "Aleph Alpha": ["alephalpha", "aleph-alpha"],
+    "DeepL": ["deepl"],
+    "Black Forest Labs": ["blackforestlabs", "bfl", "black-forest-labs"],
+    "Helsing": ["helsing"],
+    # Tech with research teams in Munich
+    "Apple": ["apple"],
+    "Celonis": ["celonis"],
+    "Siemens": ["siemens"],
+    "Infineon": ["infineon"],
+    "Rohde & Schwarz": ["rohdeschwarz", "rohde-schwarz"],
+    "Quantinuum": ["quantinuum"],
 }
 
 
@@ -120,28 +143,59 @@ def probe_smartrecruiters(slug: str) -> int | None:
     return total_found if total_found > 0 else None
 
 
+def probe_workable(slug: str) -> int | None:
+    response = fetch(f"https://apply.workable.com/api/v1/widget/accounts/{slug}")
+    if response is None or response.status_code != 200:
+        return None
+    data = response.json()
+    if not isinstance(data, dict) or "jobs" not in data:
+        return None
+    return len(data["jobs"])
+
+
+def probe_recruitee(slug: str) -> int | None:
+    response = fetch(f"https://{slug}.recruitee.com/api/offers/")
+    if response is None or response.status_code != 200:
+        return None
+    data = response.json()
+    if not isinstance(data, dict) or "offers" not in data:
+        return None
+    return len(data["offers"])
+
+
 ATS_PROBES = {
     "Greenhouse": probe_greenhouse,
     "Lever": probe_lever,
     "Ashby": probe_ashby,
     "Personio": probe_personio,
     "SmartRecruiters": probe_smartrecruiters,
+    "Workable": probe_workable,
+    "Recruitee": probe_recruitee,
 }
 
 
+def probe_company(slugs: list[str]) -> list[str]:
+    """Return a description of every ATS board found for the given slugs."""
+    hits = []
+    for ats_name, probe in ATS_PROBES.items():
+        for slug in slugs:
+            try:
+                job_count = probe(slug)
+            except ValueError:
+                # The board answered, but not with the expected JSON.
+                job_count = None
+            if job_count is not None:
+                hits.append(f"{ats_name} '{slug}' ({job_count} jobs)")
+    return hits
+
+
 def main() -> None:
+    companies = list(TARGET_COMPANIES)
+    with ThreadPoolExecutor(max_workers=PARALLEL_COMPANIES) as executor:
+        all_hits = list(executor.map(probe_company, TARGET_COMPANIES.values()))
+
     companies_without_hit = []
-    for company, slugs in TARGET_COMPANIES.items():
-        hits = []
-        for ats_name, probe in ATS_PROBES.items():
-            for slug in slugs:
-                try:
-                    job_count = probe(slug)
-                except ValueError:
-                    # The board answered, but not with the expected JSON.
-                    job_count = None
-                if job_count is not None:
-                    hits.append(f"{ats_name} '{slug}' ({job_count} jobs)")
+    for company, hits in zip(companies, all_hits, strict=True):
         if hits:
             print(f"{company}: " + ", ".join(hits))
         else:

@@ -1,0 +1,42 @@
+# Career boards that the job agent queries directly every day.
+# Copy this file to ../job-agent-data/career_boards.toml and edit it there.
+#
+# company   name used in log output and passed to the model
+# ats       applicant tracking system: greenhouse, lever, ashby, personio
+#           or smartrecruiters
+# slug      the company's board name in that system, as in the board URL,
+#           for example boards.greenhouse.io/<slug> or <slug>.jobs.personio.de
+# category  one of the search tracks in pipeline.py: science, consulting
+#
+# To find out which system and slug a company uses, add it to
+# probe_ats.py and run: uv run probe_ats.py
+
+[[boards]]
+company = "Anthropic"
+ats = "greenhouse"
+slug = "anthropic"
+category = "science"
+
+[[boards]]
+company = "IQM"
+ats = "lever"
+slug = "iqm"
+category = "science"
+
+[[boards]]
+company = "DeepL"
+ats = "ashby"
+slug = "deepl"
+category = "science"
+
+[[boards]]
+company = "planqc"
+ats = "personio"
+slug = "planqc-gmbh"
+category = "science"
+
+[[boards]]
+company = "Roland Berger"
+ats = "smartrecruiters"
+slug = "rolandberger"
+category = "consulting"

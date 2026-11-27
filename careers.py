@@ -6,12 +6,19 @@ search.search_jobs, so the pipeline can process both sources the same way.
 Postings with a known location outside Germany, Austria and Switzerland are
 dropped here already, to save model calls later.
 
+The list of companies is read from a TOML file (see
+career_boards.example.toml). Its path is taken from the environment variable
+CAREER_BOARDS_PATH, by default ../job-agent-data/career_boards.toml.
+
 Usage for a quick test:
     uv run careers.py
 """
 
+import os
 import re
+import tomllib
 from datetime import UTC, datetime
+from pathlib import Path
 from xml.etree import ElementTree
 
 import requests
@@ -21,34 +28,10 @@ TIMEOUT_SECONDS = 30
 MAX_TEXT_CHARACTERS = 3000
 SMARTRECRUITERS_PAGE_SIZE = 100
 
-CAREER_BOARDS = [
-    {"company": "IQM", "ats": "lever", "slug": "iqm", "category": "science"},
-    {
-        "company": "Kipu Quantum",
-        "ats": "personio",
-        "slug": "kipu-quantum",
-        "category": "science",
-    },
-    {
-        "company": "Aignostics",
-        "ats": "personio",
-        "slug": "aignostics",
-        "category": "science",
-    },
-    {"company": "Cradle", "ats": "ashby", "slug": "cradlebio", "category": "science"},
-    {
-        "company": "Lonza",
-        "ats": "smartrecruiters",
-        "slug": "lonza",
-        "category": "science",
-    },
-    {
-        "company": "Roland Berger",
-        "ats": "smartrecruiters",
-        "slug": "rolandberger",
-        "category": "consulting",
-    },
-]
+DEFAULT_BOARDS_PATH = (
+    Path(__file__).resolve().parent.parent / "job-agent-data" / "career_boards.toml"
+)
+BOARDS_PATH = Path(os.environ.get("CAREER_BOARDS_PATH", str(DEFAULT_BOARDS_PATH)))
 
 DACH_COUNTRY_CODES = {"de", "at", "ch"}
 DACH_KEYWORDS = [
@@ -296,10 +279,26 @@ ATS_FETCHERS = {
 }
 
 
+def load_boards():
+    """Return the list of career boards from the TOML file, or [] if missing."""
+    if not BOARDS_PATH.exists():
+        print(f"No career board file at {BOARDS_PATH}, skipping career boards.")
+        return []
+    with BOARDS_PATH.open("rb") as boards_file:
+        boards = tomllib.load(boards_file).get("boards", [])
+    for board in boards:
+        if board.get("ats") not in ATS_FETCHERS:
+            raise ValueError(
+                f"Unknown ats '{board.get('ats')}' for {board.get('company')} "
+                f"in {BOARDS_PATH}"
+            )
+    return boards
+
+
 def fetch_career_jobs():
     """Return a list of (category, job) pairs from all career boards."""
     results = []
-    for board in CAREER_BOARDS:
+    for board in load_boards():
         try:
             jobs = ATS_FETCHERS[board["ats"]](board)
         except Exception as error:

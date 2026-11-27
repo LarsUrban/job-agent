@@ -8,7 +8,7 @@ on:
 jobs:
   run-pipeline:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 90
     steps:
       - name: Check out code
         uses: actions/checkout@v7
@@ -38,6 +38,7 @@ jobs:
           NOTION_DATA_SOURCE_ID: ${{ secrets.NOTION_DATA_SOURCE_ID }}
           NOTION_DATABASE_URL: ${{ secrets.NOTION_DATABASE_URL }}
           JOB_DB_PATH: data/jobs.db
+          CAREER_BOARDS_PATH: data/career_boards.toml
         run: uv run pipeline.py > /dev/null
 
       - name: Save database
