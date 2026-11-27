@@ -1,0 +1,19 @@
+[project]
+name = "job-agent"
+version = "0.1.0"
+description = "Daily job search pipeline that finds, filters and scores job postings with LLMs"
+readme = "README.md"
+authors = [
+    { name = "Lars Urban", email = "41161774+LarsUrban@users.noreply.github.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "markdownify>=1.2.4",
+    "requests>=2.34.2",
+    "smolagents[litellm]>=1.26.0",
+]
+
+[dependency-groups]
+dev = [
+    "ruff>=0.17.6",
+]

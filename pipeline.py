@@ -1,0 +1,129 @@
+import time
+
+from extract import extract_details
+from job_store import add_job, init_db, is_known
+from score import score_job
+from search import search_jobs
+
+QUERIES = {
+    "science": [
+        "Job posting: we are hiring a Computational Chemist in Germany, apply now",
+        "Job posting: Simulation Scientist position in Munich, apply now",
+        "Job posting: Quantum Chemistry Scientist or Electronic Structure Scientist in Switzerland or Germany",
+        "Job posting: Scientific Software Engineer HPC C++ numerical simulation in Germany",
+        "Job posting: Machine Learning Scientist for chemistry or materials in Germany, Austria or Switzerland",
+    ],
+    "consulting": [
+        "Job posting: Consultant or Associate for PhD graduates at a strategy consulting firm in Germany",
+        "Job posting: management consulting entry for PhDs and scientists in Munich, Zurich or Vienna",
+    ],
+}
+
+DACH_COUNTRIES = {"DE", "AT", "CH"}
+SECONDS_BETWEEN_MODEL_CALLS = 4
+MIN_SCORE_TO_SHOW = 5
+
+
+def process_job(job, category):
+    if is_known(job["url"]):
+        return None
+
+    try:
+        details = extract_details(job)
+        time.sleep(SECONDS_BETWEEN_MODEL_CALLS)
+    except Exception as error:
+        print(f"   ! extraction failed: {error}")
+        return None
+
+    title = details.get("title") or job["title"]
+    company = details.get("company") or ""
+    location = details.get("location") or None
+    salary = details.get("salary") or None
+    posted_date = job["posted_date"] or None
+
+    if not details.get("is_job_posting"):
+        status = "not_a_job"
+    elif details.get("country") not in DACH_COUNTRIES:
+        status = "outside_dach"
+    elif is_known(job["url"], title, company):
+        status = "duplicate"
+    else:
+        status = "new"
+
+    fit_score = None
+    fit_reason = None
+    if status == "new":
+        try:
+            rating = score_job(job, details)
+            fit_score = int(rating.get("fit_score") or 0)
+            fit_reason = rating.get("reason") or ""
+            time.sleep(SECONDS_BETWEEN_MODEL_CALLS)
+        except Exception as error:
+            print(f"   ! scoring failed: {error}")
+
+    add_job(
+        job["url"],
+        title,
+        company,
+        posted_date,
+        status,
+        location,
+        salary,
+        category,
+        fit_score,
+        fit_reason,
+    )
+    score_text = f"{fit_score}/10" if fit_score is not None else "-"
+    print(f"   {status:<13} {score_text:>5}  {title[:60]} | {company}")
+
+    if status != "new":
+        return None
+    return {
+        "title": title,
+        "company": company,
+        "location": location,
+        "salary": salary,
+        "posted_date": posted_date,
+        "url": job["url"],
+        "category": category,
+        "fit_score": fit_score or 0,
+        "fit_reason": fit_reason or "",
+    }
+
+
+def print_report(new_jobs):
+    for category in QUERIES:
+        jobs = [job for job in new_jobs if job["category"] == category]
+        shown = sorted(
+            [job for job in jobs if job["fit_score"] >= MIN_SCORE_TO_SHOW],
+            key=lambda job: job["fit_score"],
+            reverse=True,
+        )
+        hidden_count = len(jobs) - len(shown)
+        print(
+            f"\n===== {category.upper()}: {len(shown)} jobs with score >= {MIN_SCORE_TO_SHOW} ({hidden_count} lower) ====="
+        )
+        for job in shown:
+            print(f"\n{job['fit_score']}/10  {job['title']} | {job['company']}")
+            print(
+                f"   {job['location'] or 'location unknown'} | {job['salary'] or 'salary not stated'} | posted {job['posted_date'] or 'unknown'}"
+            )
+            print(f"   {job['fit_reason']}")
+            print(f"   {job['url']}")
+
+
+def main():
+    init_db()
+    new_jobs = []
+    for category, queries in QUERIES.items():
+        for query in queries:
+            print(f"\n[{category}] Searching: {query}")
+            for job in search_jobs(query):
+                result = process_job(job, category)
+                if result:
+                    new_jobs.append(result)
+    print_report(new_jobs)
+
+
+if __name__ == "__main__":
+    main()
