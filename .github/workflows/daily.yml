@@ -16,7 +16,7 @@ jobs:
       - name: Check out data repository
         uses: actions/checkout@v4
         with:
-          repository: LarsUrban/job-agent-data
+          repository: ${{ github.repository_owner }}/job-agent-data
           token: ${{ secrets.DATA_REPO_TOKEN }}
           path: data
 
