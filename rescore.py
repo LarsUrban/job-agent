@@ -1,8 +1,9 @@
 """Score jobs again and update both jobs.db and the Notion board.
 
-Without options, all jobs with status new and no usable score are scored.
-With --category, all jobs with status new in that track are scored again,
-for example after a change of the candidate profile.
+Without options, all jobs with status new and no usable score or no reason
+are scored. With --category, all jobs with status new in that track are
+scored again, for example after a change of the candidate profile. With
+--url, exactly the given jobs are scored again, whatever their status.
 """
 
 import argparse
@@ -12,7 +13,7 @@ import time
 
 import requests
 
-from job_store import DB_PATH
+import job_store
 from notion_store import fetch_all_pages, notion_request, text_value
 from pipeline import EXCLUDED_TITLE_PATTERN, notion_enabled
 from score import load_profile, score_job
@@ -36,18 +37,22 @@ def fetch_text(url):
     return results[0].get("text", "") if results else ""
 
 
-def select_rows(category):
+def select_rows(category, urls=None):
     columns = "url, title, company, location, salary"
-    if category:
+    if urls:
+        placeholders = ", ".join("?" for _ in urls)
+        query = f"SELECT {columns} FROM jobs WHERE url IN ({placeholders})"
+        parameters = tuple(urls)
+    elif category:
         query = f"SELECT {columns} FROM jobs WHERE status = 'new' AND category = ?"
         parameters = (category,)
     else:
         query = (
             f"SELECT {columns} FROM jobs WHERE status = 'new' AND "
-            "(fit_score IS NULL OR (fit_score = 0 AND fit_reason IS NULL))"
+            "(fit_score IS NULL OR fit_reason IS NULL OR fit_reason = '')"
         )
         parameters = ()
-    with sqlite3.connect(DB_PATH) as connection:
+    with sqlite3.connect(job_store.DB_PATH) as connection:
         return connection.execute(query, parameters).fetchall()
 
 
@@ -76,6 +81,9 @@ def update_notion(page_id, fit_score, fit_reason):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--category", help="score all new jobs of this track again")
+    parser.add_argument(
+        "--url", action="append", help="score this job again, can be given several times"
+    )
     parser.add_argument("--dry-run", action="store_true", help="only count the jobs")
     arguments = parser.parse_args()
     if not arguments.dry_run:
@@ -84,7 +92,7 @@ def main():
 
     rows = [
         row
-        for row in select_rows(arguments.category)
+        for row in select_rows(arguments.category, arguments.url)
         if not EXCLUDED_TITLE_PATTERN.search(row[1] or "")
     ]
     print(f"{len(rows)} jobs to score")
@@ -111,7 +119,7 @@ def main():
             print(f"   ! failed for {title}: {error}")
             continue
 
-        with sqlite3.connect(DB_PATH) as connection:
+        with sqlite3.connect(job_store.DB_PATH) as connection:
             connection.execute(
                 "UPDATE jobs SET fit_score = ?, fit_reason = ? WHERE url = ?",
                 (fit_score, fit_reason, url),
