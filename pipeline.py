@@ -79,7 +79,7 @@ def process_job(job, category):
         status = "not_a_job"
     elif details.get("country") not in load_search_config().countries:
         status = "wrong_country"
-    elif is_known(job["url"], title, company):
+    elif is_known(job["url"], title, company, location, salary):
         status = "duplicate"
     else:
         status = "new"

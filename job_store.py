@@ -176,22 +176,59 @@ def normalize_title(title):
     return "".join(re.findall(r"[a-z0-9]+", (title or "").lower()))
 
 
-def is_known(url, title="", company=""):
+# Title words that say little about the actual position. A shared word from
+# this list is not enough to call two postings the same position.
+GENERIC_TITLE_WORDS = {
+    "senior", "junior", "lead", "principal", "scientist", "engineer",
+    "researcher", "ml", "machine", "learning", "ai", "data",
+}
+MIN_TITLE_WORD_LENGTH = 3
+
+
+def specialist_words(title):
+    # "Senior Quantum Chemistry ML Scientist (m/w/d)" -> {"quantum", "chemistry"}
+    words = company_words(title)
+    return {
+        word
+        for word in words
+        if len(word) >= MIN_TITLE_WORD_LENGTH and word not in GENERIC_TITLE_WORDS
+    }
+
+
+def is_reposting(title, company, location, salary, stored):
+    # Same company, city and salary range and at least one shared specialist
+    # word in the title, e.g. a position posted again under a new title.
+    stored_title, stored_company, stored_location, stored_salary = stored
+    return (
+        same_company(company, stored_company)
+        and same_city(location, stored_location)
+        and same_salary_range(salary, stored_salary)
+        and bool(specialist_words(title) & specialist_words(stored_title))
+    )
+
+
+def find_known_job(url, title="", company="", location=None, salary=None):
+    """Returns the url of the stored job that this posting repeats, or None."""
     with sqlite3.connect(DB_PATH) as connection:
         if connection.execute("SELECT 1 FROM jobs WHERE url = ?", (url,)).fetchone():
-            return True
+            return url
         if not title or not company:
-            return False
+            return None
         key = (normalize_company(company), normalize_title(title))
-        for stored_title, stored_company in connection.execute(
-            "SELECT title, company FROM jobs"
-        ):
-            if (
-                normalize_company(stored_company),
-                normalize_title(stored_title),
-            ) == key:
-                return True
-    return False
+        rows = connection.execute(
+            "SELECT url, title, company, location, salary FROM jobs ORDER BY first_seen"
+        ).fetchall()
+    for stored_url, *stored in rows:
+        stored_title, stored_company = stored[0], stored[1]
+        if (normalize_company(stored_company), normalize_title(stored_title)) == key:
+            return stored_url
+        if is_reposting(title, company, location, salary, stored):
+            return stored_url
+    return None
+
+
+def is_known(url, title="", company="", location=None, salary=None):
+    return find_known_job(url, title, company, location, salary) is not None
 
 
 def add_job(

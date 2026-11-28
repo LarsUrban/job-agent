@@ -1,4 +1,21 @@
-from job_store import main_city, parse_salary_range, same_city, same_salary_range
+import tempfile
+from pathlib import Path
+
+import job_store
+from job_store import (
+    add_job,
+    find_known_job,
+    init_db,
+    main_city,
+    parse_salary_range,
+    same_city,
+    same_salary_range,
+    specialist_words,
+)
+
+ROCHE_URL = "https://jobborse.ch/machine-learning_basel-c118457/2026-10-f-hoffmann-la-roche-ag_i4244407502"
+ROCHE_REPOST_URL = "https://jobborse.ch/ml-scientist_basel-c118457/2026-10-f-hoffmann-la-roche-ag_i4253238540"
+ROCHE = "F. Hoffmann-La Roche AG"
 
 
 def test_parse_salary_range():
@@ -60,6 +77,66 @@ def test_same_city():
     assert not same_city("Remote", "Remote")
     assert not same_city("", "")
     assert not same_city(None, "Basel")
+
+
+def test_specialist_words():
+    assert specialist_words("Senior Quantum Chemistry ML Scientist (m/w/d)") == {"quantum", "chemistry"}
+    assert specialist_words("Machine Learning Scientist - Quantum Chemistry") == {"quantum", "chemistry"}
+    assert specialist_words("Senior ML Engineer") == set()
+
+
+def with_roche_database(check):
+    with tempfile.TemporaryDirectory() as folder:
+        original_path = job_store.DB_PATH
+        job_store.DB_PATH = str(Path(folder) / "jobs.db")
+        try:
+            init_db()
+            add_job(
+                ROCHE_URL,
+                "Machine Learning Scientist - Quantum Chemistry",
+                ROCHE,
+                location="Basel, Basel-Stadt",
+                salary="99 - 154 CHF",
+            )
+            check()
+        finally:
+            job_store.DB_PATH = original_path
+
+
+def test_find_known_job_reposting():
+    def check():
+        found = find_known_job(
+            ROCHE_REPOST_URL,
+            "Senior Quantum Chemistry ML Scientist",
+            ROCHE,
+            "Basel",
+            "99,000 - 154,000 CHF",
+        )
+        assert found == ROCHE_URL
+
+    with_roche_database(check)
+
+
+def test_find_known_job_other_positions():
+    def check():
+        repost = (ROCHE_REPOST_URL, "Senior Quantum Chemistry ML Scientist", ROCHE)
+        # Different salary, city, company or no shared specialist word
+        assert find_known_job(*repost, "Basel", "99,000 - 160,000 CHF") is None
+        assert find_known_job(*repost, "Zürich", "99,000 - 154,000 CHF") is None
+        assert find_known_job(*repost, "Basel", None) is None
+        assert find_known_job(ROCHE_REPOST_URL, "Senior Quantum Chemistry ML Scientist", "Novartis AG", "Basel", "99 - 154 CHF") is None
+        assert find_known_job(ROCHE_REPOST_URL, "Senior ML Scientist, Protein Design", ROCHE, "Basel", "99 - 154 CHF") is None
+
+    with_roche_database(check)
+
+
+def test_find_known_job_same_link_and_title():
+    def check():
+        assert find_known_job(ROCHE_URL) == ROCHE_URL
+        assert find_known_job("https://example.com/other", "Machine Learning Scientist – Quantum Chemistry", "Roche AG") is None
+        assert find_known_job("https://example.com/other", "Machine Learning Scientist – Quantum Chemistry", ROCHE) == ROCHE_URL
+
+    with_roche_database(check)
 
 
 if __name__ == "__main__":
