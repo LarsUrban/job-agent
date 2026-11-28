@@ -69,3 +69,15 @@ def test_send_email_with_stored_jobs():
     jobs = [dict(zip(COLUMNS, row)) for row in rows]
     send_email(f"job-agent test: {len(jobs)} jobs", build_email_html(jobs))
     print(f"Test email with {len(jobs)} jobs sent.")
+
+
+def test_reminders_skip_removed_from_notion(monkeypatch):
+    import pipeline
+    from job_store import add_job
+
+    monkeypatch.setattr(pipeline, "notion_enabled", lambda: False)
+    score = pipeline.load_search_config().min_score_to_remind
+    for status in ("new", "watch", "removed_from_notion", "duplicate"):
+        add_job(f"https://example.com/{status}", status, "Example AG", status=status, fit_score=score)
+    reminded = {job["url"] for job in pipeline.fetch_open_top_jobs(set())}
+    assert reminded == {"https://example.com/new", "https://example.com/watch"}
