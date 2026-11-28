@@ -3,6 +3,7 @@ import os
 import re
 import sqlite3
 import time
+from dataclasses import dataclass
 from datetime import date
 
 from careers import fetch_career_jobs
@@ -33,6 +34,21 @@ REMIND_STATUSES = {"new", "watch"}
 # Status of the bookkeeping row that marks a LinkedIn job as already handled,
 # so that Exa is not asked again for it in later runs.
 LINKEDIN_SEEN_STATUS = "linkedin_seen"
+
+
+@dataclass
+class RunStats:
+    """Counts for the summary at the end of a run. Only numbers, because the
+    summary is shown in the public GitHub Actions log."""
+
+    duplicates: int = 0
+    reopened_after_closed: int = 0
+    linkedin_alerts: int = 0
+    linkedin_alerts_processed: int = 0
+    notion_removed: int | str = "skipped"
+
+
+run_stats = RunStats()
 
 # Titles matching this pattern are skipped before any model call, because they
 # are internships, student jobs, apprenticeships, theses or recruiting events.
@@ -137,6 +153,8 @@ def process_job(job, category):
         fit_reason,
         related_url,
     )
+    if status == "duplicate":
+        run_stats.duplicates += 1
     score_text = f"{fit_score}/10" if fit_score is not None else "-"
     print(f"   {status:<13} {score_text:>5}  {title[:60]} | {company}")
 
@@ -158,6 +176,7 @@ def process_job(job, category):
         "notes": earlier_posting_note(related_url) if related_url else "",
     }
     if related_url:
+        run_stats.reopened_after_closed += 1
         print(f"   earlier posting was closed: {related_url}")
 
     if notion_enabled():
@@ -173,8 +192,10 @@ def process_linkedin_alerts():
     linkedin_track = load_search_config().linkedin_track
     new_jobs = []
     for alert_job in fetch_alert_jobs():
+        run_stats.linkedin_alerts += 1
         if is_known(alert_job.url, alert_job.title, alert_job.company, alert_job.location):
             continue
+        run_stats.linkedin_alerts_processed += 1
         if EXCLUDED_TITLE_PATTERN.search(alert_job.title):
             job = {"title": alert_job.title, "url": alert_job.url, "posted_date": ""}
         else:
@@ -336,11 +357,39 @@ def notify(new_jobs):
     print(f"\nEmail sent with {len(good_jobs)} new jobs and {len(open_top_jobs)} open top picks.")
 
 
+def summary_markdown(stats, new_jobs, min_score_to_notify):
+    """A table with numbers only, no titles, companies or links."""
+    above_threshold = sum(1 for job in new_jobs if job["fit_score"] >= min_score_to_notify)
+    rows = [
+        ("New jobs", len(new_jobs)),
+        (f"New jobs with score {min_score_to_notify} or higher", above_threshold),
+        ("Duplicates", stats.duplicates),
+        ("New postings of a closed position", stats.reopened_after_closed),
+        ("LinkedIn alerts in emails", stats.linkedin_alerts),
+        ("LinkedIn alerts processed (not seen before)", stats.linkedin_alerts_processed),
+        ("Removed from Notion as duplicates", stats.notion_removed),
+    ]
+    lines = ["## job-agent run", "", "| | Count |", "|---|---:|"]
+    lines += [f"| {label} | {value} |" for label, value in rows]
+    return "\n".join(lines) + "\n"
+
+
+def write_summary(stats, new_jobs, min_score_to_notify):
+    text = summary_markdown(stats, new_jobs, min_score_to_notify)
+    print("\n" + text)
+    summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary_path:
+        with open(summary_path, "a", encoding="utf-8") as summary_file:
+            summary_file.write(text)
+
+
 def main():
+    global run_stats
+    run_stats = RunStats()
     config = load_search_config()
     init_db()
     init_pair_cache()
-    sync_from_notion()
+    run_stats.notion_removed = sync_from_notion()
     new_jobs = []
     for track in config.tracks:
         for query in track.queries:
@@ -356,8 +405,11 @@ def main():
             new_jobs.append(result)
     print("\n[linkedin] Reading LinkedIn job alerts from Gmail")
     new_jobs.extend(process_linkedin_alerts())
-    print_report(new_jobs)
-    notify(new_jobs)
+    try:
+        print_report(new_jobs)
+        notify(new_jobs)
+    finally:
+        write_summary(run_stats, new_jobs, config.min_score_to_notify)
 
 
 if __name__ == "__main__":

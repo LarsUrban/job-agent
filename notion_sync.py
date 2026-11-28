@@ -263,15 +263,18 @@ def import_unknown_rows(rows):
 
 
 def sync_from_notion(dry_run=False):
+    """Returns the number of rows moved to the Notion trash, "skipped" when
+    Notion is not set up, or "failed" when the cleanup did not finish."""
     if not notion_enabled():
-        return
+        return "skipped"
     init_pair_cache()
+    removed = None
     try:
         rows = [read_page(page) for page in fetch_all_pages()]
         rows, removed = remove_duplicates(rows, dry_run)
         if dry_run:
             print(f"Dry run: {removed} duplicate(s) found, nothing changed")
-            return
+            return removed
         imported = import_unknown_rows(rows)
         changed = 0
         for row in rows:
@@ -279,11 +282,13 @@ def sync_from_notion(dry_run=False):
                 changed += set_job_status(row["url"], row["status"])
     except Exception as error:
         print(f"! notion sync failed: {error}")
-        return
+        # Rows already in the trash stay there, so report them if known
+        return "failed" if removed is None else removed
     print(
         f"Notion sync: {removed} duplicate(s) removed, {imported} row(s) imported, "
         f"{changed} status change(s)"
     )
+    return removed
 
 
 if __name__ == "__main__":

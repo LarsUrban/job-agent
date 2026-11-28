@@ -232,6 +232,29 @@ def test_repeated_alert_is_skipped_by_link():
     run_with_fake_model('{"matches": []}', check)
 
 
+def test_run_stats_are_counted():
+    import pipeline
+    from linkedin_alerts import AlertJob
+
+    title = "Machine Learning Scientist - Quantum Chemistry"
+
+    def check(prompts):
+        pipeline.run_stats = pipeline.RunStats()
+        job_store.set_job_status(STORED_URL, "closed")
+        reposting = AlertJob("4", title, ROCHE, "Basel")
+        run_linkedin_alerts([reposting], {"4": "https://careers.roche.com/job/4"})
+        # Same alert again plus one that repeats the now open reposting
+        repeat = AlertJob("5", title, ROCHE, "Basel")
+        run_linkedin_alerts([reposting, repeat], {"5": "https://careers.roche.com/job/5"})
+        stats = pipeline.run_stats
+        assert stats.linkedin_alerts == 3
+        assert stats.linkedin_alerts_processed == 1
+        assert stats.reopened_after_closed == 1
+        assert stats.duplicates == 0
+
+    run_with_fake_model('{"matches": [1]}', check)
+
+
 if __name__ == "__main__":
     for name, function in list(globals().items()):
         if name.startswith("test_"):
