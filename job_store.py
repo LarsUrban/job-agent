@@ -215,6 +215,12 @@ def is_reposting(title, company, location, salary, stored):
 # kept and only points to the earlier one.
 CLOSED_STATUSES = {"closed"}
 
+# Rows with these statuses only stand for another stored row: a duplicate for
+# its original, linkedin_seen for the job found from a LinkedIn alert. They
+# count only by their link, never by title, so they cannot keep a position
+# known after the row they stand for was closed.
+LINK_ONLY_STATUSES = ("duplicate", "linkedin_seen")
+
 
 def matching_jobs(title, company, location, salary):
     """Yields (url, status) of stored jobs that are the same position, oldest first."""
@@ -222,11 +228,11 @@ def matching_jobs(title, company, location, salary):
         return
     key = (normalize_company(company), normalize_title(title))
     with sqlite3.connect(DB_PATH) as connection:
-        # Duplicates are only compared through their original, so a duplicate
-        # of a job that was closed later does not hide a new posting.
+        placeholders = ", ".join("?" for _ in LINK_ONLY_STATUSES)
         rows = connection.execute(
             "SELECT url, status, title, company, location, salary FROM jobs "
-            "WHERE status != 'duplicate' ORDER BY first_seen"
+            f"WHERE status NOT IN ({placeholders}) ORDER BY first_seen",
+            LINK_ONLY_STATUSES,
         ).fetchall()
     for stored_url, stored_status, *stored in rows:
         stored_title, stored_company = stored[0], stored[1]

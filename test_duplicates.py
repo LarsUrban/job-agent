@@ -139,6 +139,99 @@ def test_process_job_stores_related_url():
     run_with_fake_model('{"matches": [1]}', check)
 
 
+def run_linkedin_alerts(alert_jobs, found_urls):
+    """Runs process_linkedin_alerts with fake alerts, Exa and extraction.
+    found_urls maps a LinkedIn id to the employer link Exa finds.
+    Returns the new jobs and the ids that were looked up with Exa."""
+    import pipeline
+
+    looked_up = []
+
+    def fake_find_original(alert_job):
+        looked_up.append(alert_job.linkedin_id)
+        return {"title": alert_job.title, "url": found_urls[alert_job.linkedin_id],
+                "posted_date": "", "text": alert_job.summary(), "source": "employer"}
+
+    def fake_details(job):
+        return {
+            "is_job_posting": True,
+            "country": next(iter(pipeline.load_search_config().countries)),
+            "title": job["title"],
+            "company": ROCHE,
+            "location": "Basel",
+            "salary": None,
+        }
+
+    names = ["fetch_alert_jobs", "find_original", "extract_details", "score_job",
+             "notion_enabled", "SECONDS_BETWEEN_MODEL_CALLS"]
+    originals = {name: getattr(pipeline, name) for name in names}
+    pipeline.fetch_alert_jobs = lambda: alert_jobs
+    pipeline.find_original = fake_find_original
+    pipeline.extract_details = fake_details
+    pipeline.score_job = lambda job, details: {"fit_score": 7, "reason": "fits"}
+    pipeline.notion_enabled = lambda: False
+    pipeline.SECONDS_BETWEEN_MODEL_CALLS = 0
+    try:
+        return pipeline.process_linkedin_alerts(), looked_up
+    finally:
+        for name, value in originals.items():
+            setattr(pipeline, name, value)
+
+
+def stored_rows():
+    import sqlite3
+
+    with sqlite3.connect(job_store.DB_PATH) as connection:
+        return {
+            url: (status, related_url)
+            for url, status, related_url in connection.execute(
+                "SELECT url, status, related_url FROM jobs"
+            )
+        }
+
+
+def test_closed_job_with_open_linkedin_row_does_not_block_reposting():
+    from linkedin_alerts import AlertJob
+
+    title = "Machine Learning Scientist - Quantum Chemistry"
+    first_alert = AlertJob("1", title, ROCHE, "Basel")
+    reposting_alert = AlertJob("2", title, ROCHE, "Basel")
+    reposting_url = "https://careers.roche.com/job/2"
+
+    def check(prompts):
+        # The stored job came from an alert, then you closed it in Notion
+        add_job(first_alert.url, title, ROCHE, status="linkedin_seen",
+                location="Basel", related_url=STORED_URL)
+        job_store.set_job_status(STORED_URL, "closed")
+
+        new_jobs, looked_up = run_linkedin_alerts([reposting_alert], {"2": reposting_url})
+        assert looked_up == ["2"]
+        assert [job["url"] for job in new_jobs] == [reposting_url]
+        assert new_jobs[0]["notes"].endswith(STORED_URL)
+        rows = stored_rows()
+        assert rows[reposting_url] == ("new", STORED_URL)
+        assert rows[reposting_alert.url] == ("linkedin_seen", reposting_url)
+        assert rows[first_alert.url] == ("linkedin_seen", STORED_URL)
+
+    run_with_fake_model('{"matches": [1]}', check)
+
+
+def test_repeated_alert_is_skipped_by_link():
+    from linkedin_alerts import AlertJob
+
+    alert = AlertJob("3", "Quantum Chemistry Scientist", ROCHE, "Basel")
+
+    def check(prompts):
+        _first_jobs, first_lookups = run_linkedin_alerts([alert], {"3": "https://careers.roche.com/job/3"})
+        second_jobs, second_lookups = run_linkedin_alerts([alert], {"3": "https://careers.roche.com/job/3"})
+        assert first_lookups == ["3"]
+        assert second_lookups == []
+        assert second_jobs == []
+        assert stored_rows()[alert.url] == ("linkedin_seen", "https://careers.roche.com/job/3")
+
+    run_with_fake_model('{"matches": []}', check)
+
+
 if __name__ == "__main__":
     for name, function in list(globals().items()):
         if name.startswith("test_"):

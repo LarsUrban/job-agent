@@ -213,6 +213,20 @@ def test_init_db_migrates_old_database():
             job_store.DB_PATH = original_path
 
 
+def test_linkedin_seen_row_counts_only_by_link():
+    def check():
+        linkedin_url = "https://www.linkedin.com/jobs/view/1/"
+        add_job(linkedin_url, "Machine Learning Scientist - Quantum Chemistry", ROCHE,
+                status="linkedin_seen", location="Basel", related_url=ROCHE_URL)
+        job_store.set_job_status(ROCHE_URL, "closed")
+        same_title = ("https://example.com/new", "Machine Learning Scientist - Quantum Chemistry", ROCHE)
+        assert find_known_job(*same_title) is None
+        assert find_closed_posting(*same_title[1:]) == ROCHE_URL
+        assert find_known_job(linkedin_url) == linkedin_url
+
+    with_roche_database(check)
+
+
 if __name__ == "__main__":
     for name, function in list(globals().items()):
         if name.startswith("test_"):

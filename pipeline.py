@@ -173,7 +173,7 @@ def process_linkedin_alerts():
     linkedin_track = load_search_config().linkedin_track
     new_jobs = []
     for alert_job in fetch_alert_jobs():
-        if is_known(alert_job.url, alert_job.title, alert_job.company):
+        if is_known(alert_job.url, alert_job.title, alert_job.company, alert_job.location):
             continue
         if EXCLUDED_TITLE_PATTERN.search(alert_job.title):
             job = {"title": alert_job.title, "url": alert_job.url, "posted_date": ""}
@@ -189,6 +189,8 @@ def process_linkedin_alerts():
         result = process_job(job, linkedin_track)
         if result:
             new_jobs.append(result)
+        # Points the alert to the stored job it led to, if that is another row
+        related_url = job["url"] if job["url"] != alert_job.url and is_known(job["url"]) else None
         add_job(
             alert_job.url,
             alert_job.title,
@@ -196,6 +198,7 @@ def process_linkedin_alerts():
             status=LINKEDIN_SEEN_STATUS,
             location=alert_job.location,
             category=linkedin_track,
+            related_url=related_url,
         )
     return new_jobs
 

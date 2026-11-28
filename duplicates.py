@@ -5,6 +5,7 @@ import job_store
 from extract import ask_model, parse_json
 from job_store import (
     CLOSED_STATUSES,
+    LINK_ONLY_STATUSES,
     main_city,
     normalize_title,
     parse_salary_range,
@@ -139,11 +140,13 @@ def find_stored_same_position(job):
         return None
     with sqlite3.connect(job_store.DB_PATH) as connection:
         connection.row_factory = sqlite3.Row
+        skipped = ("not_a_job", "excluded_title", *LINK_ONLY_STATUSES)
+        placeholders = ", ".join("?" for _ in skipped)
         rows = connection.execute(
             "SELECT url, status, title, company, location, salary FROM jobs "
-            "WHERE title != '' "
-            "AND status NOT IN ('not_a_job', 'excluded_title', 'duplicate') "
-            "ORDER BY first_seen"
+            f"WHERE title != '' AND status NOT IN ({placeholders}) "
+            "ORDER BY first_seen",
+            skipped,
         ).fetchall()
     candidates = [
         dict(row)
