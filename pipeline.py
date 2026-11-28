@@ -1,17 +1,19 @@
 import html
 import os
 import re
+import sqlite3
 import time
+from datetime import date
 
 from careers import fetch_career_jobs
 from extract import extract_details
-from job_store import add_job, init_db, is_known
+from job_store import DB_PATH, add_job, init_db, is_known
 from linkedin_alerts import fetch_alert_jobs, find_original
 from notify import send_email
 from score import score_job
 from search import search_jobs
-from notion_store import add_job_page
-from notion_sync import sync_from_notion
+from notion_store import add_job_page, fetch_all_pages
+from notion_sync import read_page, sync_from_notion
 
 QUERIES = {
     "science": [
@@ -31,6 +33,10 @@ DACH_COUNTRIES = {"DE", "AT", "CH"}
 SECONDS_BETWEEN_MODEL_CALLS = 1
 MIN_SCORE_TO_SHOW = 5
 MIN_SCORE_TO_NOTIFY = 6
+# The first email of each day also lists open jobs with at least this score
+# that are still marked New or Watch, as a reminder to apply.
+MIN_SCORE_TO_REMIND = 7
+REMIND_STATUSES = {"new", "watch"}
 
 # Category under which jobs from LinkedIn job alerts are filed. The alerts
 # are set up for consulting roles, so this is the default.
@@ -201,46 +207,112 @@ def print_report(new_jobs):
             print(f"   {job['url']}")
 
 
-def build_email_html(jobs):
+def job_html(job):
+    status_note = " &nbsp; <i>(Watch)</i>" if job.get("status") == "watch" else ""
+    return (
+        "<p>"
+        f"<b>{job['fit_score']}/10 &nbsp; "
+        f'<a href="{html.escape(job["url"])}">{html.escape(job["title"])}</a></b>{status_note}<br>'
+        f"{html.escape(job['company'] or '')} | {html.escape(job['location'] or 'location unknown')} | "
+        f"{html.escape(job['salary'] or 'salary not stated')} | posted {html.escape(job['posted_date'] or 'unknown')}<br>"
+        f"<i>{html.escape(job['fit_reason'] or '')}</i>"
+        "</p>"
+    )
+
+
+def build_email_html(new_jobs, open_top_jobs=None):
     parts = []
     notion_url = os.environ.get("NOTION_DATABASE_URL")
     if notion_url:
         parts.append(
             f'<p><a href="{html.escape(notion_url)}"><b>Open all jobs in Notion</b></a></p>'
         )
+    if not new_jobs:
+        parts.append("<p>No new matching jobs in this run.</p>")
     for category in QUERIES:
         category_jobs = sorted(
-            [job for job in jobs if job["category"] == category],
+            [job for job in new_jobs if job["category"] == category],
             key=lambda job: job["fit_score"],
             reverse=True,
         )
         if not category_jobs:
             continue
-        parts.append(f"<h2>{html.escape(category.capitalize())}</h2>")
-        for job in category_jobs:
-            parts.append(
-                "<p>"
-                f"<b>{job['fit_score']}/10 &nbsp; "
-                f'<a href="{html.escape(job["url"])}">{html.escape(job["title"])}</a></b><br>'
-                f"{html.escape(job['company'])} | {html.escape(job['location'] or 'location unknown')} | "
-                f"{html.escape(job['salary'] or 'salary not stated')} | posted {html.escape(job['posted_date'] or 'unknown')}<br>"
-                f"<i>{html.escape(job['fit_reason'])}</i>"
-                "</p>"
-            )
+        parts.append(f"<h2>New: {html.escape(category.capitalize())}</h2>")
+        parts.extend(job_html(job) for job in category_jobs)
+    if open_top_jobs:
+        parts.append(
+            f"<h2>Still open: top picks you have not applied to yet</h2>"
+            f"<p>Score {MIN_SCORE_TO_REMIND} or higher, status New or Watch in Notion. "
+            "Set the status to Applied, Not interested or Closed to remove a job from this list.</p>"
+        )
+        parts.extend(job_html(job) for job in open_top_jobs)
     return "\n".join(parts)
 
 
+def fetch_open_top_jobs(exclude_urls):
+    """Open jobs with a high score, taken from Notion if it is connected."""
+    if notion_enabled():
+        rows = [read_page(page) for page in fetch_all_pages()]
+    else:
+        with sqlite3.connect(DB_PATH) as connection:
+            connection.row_factory = sqlite3.Row
+            rows = [dict(row) for row in connection.execute("SELECT * FROM jobs")]
+    open_jobs = [
+        row
+        for row in rows
+        if row.get("status") in REMIND_STATUSES
+        and (row.get("fit_score") or 0) >= MIN_SCORE_TO_REMIND
+        and row.get("url")
+        and row["url"] not in exclude_urls
+    ]
+    return sorted(open_jobs, key=lambda job: job["fit_score"], reverse=True)
+
+
+def reminder_sent_today():
+    with sqlite3.connect(DB_PATH) as connection:
+        connection.execute("CREATE TABLE IF NOT EXISTS email_log (day TEXT PRIMARY KEY)")
+        row = connection.execute(
+            "SELECT 1 FROM email_log WHERE day = ?", (date.today().isoformat(),)
+        ).fetchone()
+    return row is not None
+
+
+def mark_reminder_sent():
+    with sqlite3.connect(DB_PATH) as connection:
+        connection.execute(
+            "INSERT OR IGNORE INTO email_log VALUES (?)", (date.today().isoformat(),)
+        )
+
+
 def notify(new_jobs):
+    """Send the first email of the day always, with new jobs and open top picks.
+
+    Later runs of the same day only send an email if there are new good jobs,
+    so that the reminder does not arrive twice.
+    """
     if not os.environ.get("RESEND_API_KEY") or not os.environ.get("NOTIFY_EMAIL"):
         print("\nNo email settings found, skipping notification.")
         return
     good_jobs = [job for job in new_jobs if job["fit_score"] >= MIN_SCORE_TO_NOTIFY]
-    if not good_jobs:
+    first_email_of_day = not reminder_sent_today()
+    if not first_email_of_day and not good_jobs:
         print("\nNo new jobs above the notification threshold, no email sent.")
         return
+
+    open_top_jobs = []
+    if first_email_of_day:
+        try:
+            open_top_jobs = fetch_open_top_jobs({job["url"] for job in good_jobs})
+        except Exception as error:
+            print(f"\n! could not load open top picks: {error}")
+
     subject = f"job-agent: {len(good_jobs)} new matching job{'s' if len(good_jobs) != 1 else ''}"
-    send_email(subject, build_email_html(good_jobs))
-    print(f"\nNotification sent for {len(good_jobs)} jobs.")
+    if first_email_of_day:
+        subject += f", {len(open_top_jobs)} open top pick{'s' if len(open_top_jobs) != 1 else ''}"
+    send_email(subject, build_email_html(good_jobs, open_top_jobs))
+    if first_email_of_day:
+        mark_reminder_sent()
+    print(f"\nEmail sent with {len(good_jobs)} new jobs and {len(open_top_jobs)} open top picks.")
 
 
 def main():
