@@ -779,14 +779,68 @@ def find_new_run(repo, started):
     return None
 
 
+def gh_api_json(path, method="GET", fields=()):
+    """Call the GitHub API with gh. Returns (ok, parsed JSON or error text)."""
+    command = ["gh", "api", "-X", method, path]
+    for field in fields:
+        command += ["-F", field]
+    result = run(command)
+    if result.returncode != 0:
+        return False, (result.stderr or result.stdout).strip()
+    try:
+        return True, json.loads(result.stdout) if result.stdout.strip() else {}
+    except json.JSONDecodeError:
+        return False, result.stdout.strip()
+
+
+def ensure_actions_enabled(repo):
+    """Turn on GitHub Actions and every workflow of the repository if needed.
+
+    GitHub switches the workflows of a fork off until someone enables them in
+    the Actions tab, and scheduled runs do not start before that. Returns True
+    when Actions and all workflows are on afterwards."""
+    print()
+    print("GitHub Actions")
+    actions_url = f"https://github.com/{repo}/actions"
+    ok, permissions = gh_api_json(f"repos/{repo}/actions/permissions")
+    if ok and not permissions.get("enabled"):
+        ok, error = gh_api_json(
+            f"repos/{repo}/actions/permissions", "PUT", ["enabled=true"]
+        )
+        print("  turned on Actions for the repository" if ok else f"  FAILED   {error}")
+    elif not ok:
+        print(f"  FAILED   could not read the Actions settings, {permissions}")
+
+    if ok:
+        ok, data = gh_api_json(f"repos/{repo}/actions/workflows")
+        if not ok:
+            print(f"  FAILED   could not read the workflows, {data}")
+    if ok:
+        for workflow in data.get("workflows", []):
+            if workflow.get("state") == "active":
+                print(f"  active   {workflow['name']}")
+                continue
+            enabled, error = gh_api_json(
+                f"repos/{repo}/actions/workflows/{workflow['id']}/enable", "PUT"
+            )
+            if enabled:
+                print(f"  enabled  {workflow['name']} (was {workflow.get('state')})")
+            else:
+                print(f"  FAILED   {workflow['name']} ({workflow.get('state')}), {error}")
+                ok = False
+
+    if not ok:
+        print(f"  Open {actions_url}, enable the workflows if GitHub asks for it,")
+        print("  then run the setup again. Without this, the daily runs do not start.")
+    return ok
+
+
 def start_test_run(repo):
     """Start the daily workflow once and watch it."""
     print()
     answer = input("Start a run on GitHub now to check that everything works? [Y/n]: ")
     if answer.strip().lower() not in ("", "y", "yes"):
         return
-    # Forks start with their workflows switched off.
-    run(["gh", "workflow", "enable", WORKFLOW_FILE, "--repo", repo])
     started = datetime.now(timezone.utc)
     result = run(["gh", "workflow", "run", WORKFLOW_FILE, "--repo", repo])
     if result.returncode != 0:
@@ -847,6 +901,8 @@ def main():
         return
     print()
     print("GitHub is up to date.")
+    if not ensure_actions_enabled(repo):
+        return
     start_test_run(repo)
     print()
     print("From now on the search runs twice a day by itself.")
