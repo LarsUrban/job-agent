@@ -6,6 +6,7 @@ import time
 from careers import fetch_career_jobs
 from extract import extract_details
 from job_store import add_job, init_db, is_known
+from linkedin_alerts import fetch_alert_jobs, find_original
 from notify import send_email
 from score import score_job
 from search import search_jobs
@@ -30,6 +31,13 @@ DACH_COUNTRIES = {"DE", "AT", "CH"}
 SECONDS_BETWEEN_MODEL_CALLS = 1
 MIN_SCORE_TO_SHOW = 5
 MIN_SCORE_TO_NOTIFY = 6
+
+# Category under which jobs from LinkedIn job alerts are filed. The alerts
+# are set up for consulting roles, so this is the default.
+LINKEDIN_CATEGORY = os.environ.get("LINKEDIN_CATEGORY", "consulting")
+# Status of the bookkeeping row that marks a LinkedIn job as already handled,
+# so that Exa is not asked again for it in later runs.
+LINKEDIN_SEEN_STATUS = "linkedin_seen"
 
 # Titles matching this pattern are skipped before any model call, because they
 # are internships, student jobs, apprenticeships, theses or recruiting events.
@@ -142,6 +150,34 @@ def process_job(job, category):
     return new_job
 
 
+def process_linkedin_alerts():
+    new_jobs = []
+    for alert_job in fetch_alert_jobs():
+        if is_known(alert_job.url, alert_job.title, alert_job.company):
+            continue
+        if EXCLUDED_TITLE_PATTERN.search(alert_job.title):
+            job = {"title": alert_job.title, "url": alert_job.url, "posted_date": ""}
+        else:
+            try:
+                job = find_original(alert_job)
+            except Exception as error:
+                print(f"   ! exa lookup failed: {error}")
+                continue
+            print(f"   linkedin {job['source']:<10} {alert_job.title[:50]} | {alert_job.company}")
+        result = process_job(job, LINKEDIN_CATEGORY)
+        if result:
+            new_jobs.append(result)
+        add_job(
+            alert_job.url,
+            alert_job.title,
+            alert_job.company,
+            status=LINKEDIN_SEEN_STATUS,
+            location=alert_job.location,
+            category=LINKEDIN_CATEGORY,
+        )
+    return new_jobs
+
+
 def print_report(new_jobs):
     for category in QUERIES:
         jobs = [job for job in new_jobs if job["category"] == category]
@@ -221,6 +257,8 @@ def main():
         result = process_job(job, category)
         if result:
             new_jobs.append(result)
+    print("\n[linkedin] Reading LinkedIn job alerts from Gmail")
+    new_jobs.extend(process_linkedin_alerts())
     print_report(new_jobs)
     notify(new_jobs)
 

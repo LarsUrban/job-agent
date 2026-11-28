@@ -3,7 +3,7 @@ from urllib.parse import urlparse
 # Sites that list jobs of other employers. Links to them are replaced by the
 # employer's own link when the same position is also found there.
 # Hosted applicant systems such as Greenhouse, Ashby, Personio, SmartRecruiters,
-# Workday, Teamtailor and Workable count as the employer's own site.
+# Workday, Teamtailor, Workable and Recruitee count as the employer's own site.
 JOB_BOARD_DOMAINS = [
     "absolventa.de",
     "academicpositions.com",
@@ -17,9 +17,11 @@ JOB_BOARD_DOMAINS = [
     "emprego.com",
     "euraxess.ec.europa.eu",
     "eurojobs.ai",
+    "evolc.com",
     "finder.work",
     "glassdoor.com",
     "glassdoor.de",
+    "goausbildung.com",
     "hitmarker.net",
     "hokify.de",
     "indeed.com",
@@ -28,11 +30,13 @@ JOB_BOARD_DOMAINS = [
     "jobs.ch",
     "jobs.generalcatalyst.com",
     "jobsfuerniedersachsen.de",
+    "jobstore.com",
     "jobvector.de",
     "jobware.de",
     "jobwelt.work",
     "jooble.org",
     "karriere.at",
+    "kimeta.de",
     "kununu.com",
     "linkedin.com",
     "monster.de",
@@ -41,10 +45,13 @@ JOB_BOARD_DOMAINS = [
     "qarera.com",
     "remoterocketship.com",
     "simplyhired.com",
+    "simplyhired.de",
     "stellenanzeigen.de",
     "stepstone.de",
+    "studysmarter.de",
     "talendo.ch",
     "talent.com",
+    "toproles.eu",
     "welcometothejungle.com",
     "wellfound.com",
     "workmundi.com",

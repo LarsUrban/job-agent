@@ -38,6 +38,8 @@ jobs:
           NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
           NOTION_DATA_SOURCE_ID: ${{ secrets.NOTION_DATA_SOURCE_ID }}
           NOTION_DATABASE_URL: ${{ secrets.NOTION_DATABASE_URL }}
+          GMAIL_ADDRESS: ${{ secrets.GMAIL_ADDRESS }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
           JOB_DB_PATH: data/jobs.db
           CAREER_BOARDS_PATH: data/career_boards.toml
         run: uv run pipeline.py > /dev/null
