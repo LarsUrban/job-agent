@@ -253,7 +253,7 @@ Your profile, your search settings, the job database, your email address, your c
 | `show_jobs.py` | Lists stored jobs in the terminal |
 | `set_status.py` | Changes the status of jobs in the terminal |
 | `rescore.py` | Rates stored jobs again, those without a score or a whole track, and updates Notion |
-| `test_*.py` | Small manual checks for the individual building blocks |
+| `tests/` | Tests. `uv run pytest` runs those without network, `uv run pytest -m live` those that call Anthropic, Exa or Resend (needs the keys from `.env`, sends a test email) |
 | `.github/workflows/daily.yml` | The automatic runs |
 | `legacy/` | The first, agent based version |
 

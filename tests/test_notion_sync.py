@@ -184,9 +184,3 @@ def test_same_link_as_closed_row_is_removed():
     assert kept == ["closed"]
     assert trashed(requests) == ["new"]
 
-
-if __name__ == "__main__":
-    for name, function in list(globals().items()):
-        if name.startswith("test_"):
-            function()
-            print(f"ok  {name}")

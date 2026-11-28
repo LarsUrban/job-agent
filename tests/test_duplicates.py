@@ -254,9 +254,3 @@ def test_run_stats_are_counted():
 
     run_with_fake_model('{"matches": [1]}', check)
 
-
-if __name__ == "__main__":
-    for name, function in list(globals().items()):
-        if name.startswith("test_"):
-            function()
-            print(f"ok  {name}")

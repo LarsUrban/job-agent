@@ -58,9 +58,3 @@ def test_write_summary_without_step_summary():
     os.environ.pop("GITHUB_STEP_SUMMARY", None)
     write_summary(STATS, NEW_JOBS, 7)
 
-
-if __name__ == "__main__":
-    for name, function in list(globals().items()):
-        if name.startswith("test_"):
-            function()
-            print(f"ok  {name}")

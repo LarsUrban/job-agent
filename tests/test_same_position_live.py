@@ -1,11 +1,12 @@
 # Checks SAME_POSITION_PROMPT with the real model. Costs one model call per
 # case and uses a temporary cache, so jobs.db is not touched.
-# Run with: uv run python test_same_position_live.py
-import tempfile
-from pathlib import Path
+# Run with: uv run pytest -m live tests/test_same_position_live.py
+import pytest
 
 import duplicates
 import job_store
+
+pytestmark = pytest.mark.live
 
 QUANTUM = {
     "title": "Machine Learning Scientist - Quantum Chemistry",
@@ -56,21 +57,19 @@ FULL_CASES = [
 ]
 
 
-def main():
-    job_store.DB_PATH = str(Path(tempfile.mkdtemp()) / "jobs.db")
+CASES = [
+    pytest.param({"title": new}, {"title": candidate}, expected, id=f"{new} <> {candidate}")
+    for new, candidate, expected in TITLE_PAIRS
+] + [pytest.param(job, candidate, expected, id=name) for name, job, candidate, expected in FULL_CASES]
+
+
+@pytest.fixture
+def pair_cache(tmp_path, monkeypatch):
+    monkeypatch.setattr(job_store, "DB_PATH", str(tmp_path / "jobs.db"))
     duplicates.init_pair_cache()
-    cases = [
-        (f"{new} <> {candidate}", {"title": new}, {"title": candidate}, expected)
-        for new, candidate, expected in TITLE_PAIRS
-    ] + FULL_CASES
-    failures = 0
-    for name, job, candidate, expected in cases:
-        found = duplicates.find_same_position(job, [candidate]) is not None
-        ok = found == expected
-        failures += not ok
-        print(f"{'ok  ' if ok else 'FAIL'} expected {expected!s:<5} got {found!s:<5} {name}")
-    print(f"{len(cases) - failures} of {len(cases)} as expected")
 
 
-if __name__ == "__main__":
-    main()
+@pytest.mark.parametrize(("job", "candidate", "expected"), CASES)
+def test_same_position(pair_cache, job, candidate, expected):
+    found = duplicates.find_same_position(job, [candidate]) is not None
+    assert found == expected

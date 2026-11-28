@@ -226,9 +226,3 @@ def test_linkedin_seen_row_counts_only_by_link():
 
     with_roche_database(check)
 
-
-if __name__ == "__main__":
-    for name, function in list(globals().items()):
-        if name.startswith("test_"):
-            function()
-            print(f"ok  {name}")
