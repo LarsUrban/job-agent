@@ -8,6 +8,7 @@ EXTRACTION_BACKEND = "claude"
 OLLAMA_MODEL = "qwen3.5:4b"
 OLLAMA_URL = "http://localhost:11434/api/chat"
 DACH_COUNTRY_CODES = ("DE", "AT", "CH")
+MAX_ANSWER_TOKENS = 2000
 
 model_list = [
     {"model_name": "claude", "litellm_params": {"model": "anthropic/claude-haiku-5-5"}},
@@ -68,9 +69,15 @@ def ask_model(prompt, model_group="claude"):
     response = router.completion(
         model=model_group,
         messages=[{"role": "user", "content": prompt}],
-        max_tokens=1000,
+        max_tokens=MAX_ANSWER_TOKENS,
     )
-    return response.choices[0].message.content
+    choice = response.choices[0]
+    if choice.finish_reason == "length":
+        raise ValueError(
+            f"Model answer was cut off at {MAX_ANSWER_TOKENS} tokens: "
+            f"{(choice.message.content or '')[:200]}"
+        )
+    return choice.message.content
 
 
 def ask_ollama(prompt):

@@ -79,8 +79,11 @@ def main():
     parser.add_argument("--dry-run", action="store_true", help="only count the jobs")
     arguments = parser.parse_args()
 
-    rows = [row for row in select_rows(arguments.category)
-            if not EXCLUDED_TITLE_PATTERN.search(row[1] or "")]
+    rows = [
+        row
+        for row in select_rows(arguments.category)
+        if not EXCLUDED_TITLE_PATTERN.search(row[1] or "")
+    ]
     print(f"{len(rows)} jobs to score")
     if arguments.dry_run:
         for _, title, company, _, _ in rows:

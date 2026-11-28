@@ -163,7 +163,9 @@ def process_linkedin_alerts():
             except Exception as error:
                 print(f"   ! exa lookup failed: {error}")
                 continue
-            print(f"   linkedin {job['source']:<10} {alert_job.title[:50]} | {alert_job.company}")
+            print(
+                f"   linkedin {job['source']:<10} {alert_job.title[:50]} | {alert_job.company}"
+            )
         result = process_job(job, LINKEDIN_CATEGORY)
         if result:
             new_jobs.append(result)

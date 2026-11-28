@@ -21,8 +21,20 @@ ALERT_SENDER = "jobalerts-noreply@linkedin.com"
 LOOKBACK_DAYS = int(os.environ.get("LINKEDIN_LOOKBACK_DAYS", "3"))
 JOB_ID_PATTERN = re.compile(r"linkedin\.com/comm/jobs/view/(\d+)")
 BLOCK_SEPARATOR = re.compile(r"^-{10,}\s*$", re.MULTILINE)
-IMAP_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
-               "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+IMAP_MONTHS = [
+    "Jan",
+    "Feb",
+    "Mar",
+    "Apr",
+    "May",
+    "Jun",
+    "Jul",
+    "Aug",
+    "Sep",
+    "Oct",
+    "Nov",
+    "Dec",
+]
 
 # Matching of Exa results against the job from the alert email
 SEARCH_RESULTS = 5
@@ -30,11 +42,40 @@ MIN_TITLE_COVERAGE = 0.8
 GENDER_TAG = re.compile(
     r"\((?:[mwfdx/|,.\s]|divers|all genders|mensch)+\)", re.IGNORECASE
 )
-TITLE_FILLER_WORDS = {"in", "bei", "und", "and", "the", "für", "for", "at", "job", "als"}
+TITLE_FILLER_WORDS = {
+    "in",
+    "bei",
+    "und",
+    "and",
+    "the",
+    "für",
+    "for",
+    "at",
+    "job",
+    "als",
+}
 GENERIC_COMPANY_WORDS = {
-    "gmbh", "mbh", "ag", "se", "kg", "co", "inc", "ltd", "company", "consulting",
-    "partner", "group", "deutschland", "germany", "dach", "beratung", "services",
-    "international", "und", "and", "the",
+    "gmbh",
+    "mbh",
+    "ag",
+    "se",
+    "kg",
+    "co",
+    "inc",
+    "ltd",
+    "company",
+    "consulting",
+    "partner",
+    "group",
+    "deutschland",
+    "germany",
+    "dach",
+    "beratung",
+    "services",
+    "international",
+    "und",
+    "and",
+    "the",
 }
 UMLAUTS = str.maketrans({"ä": "ae", "ö": "oe", "ü": "ue", "ß": "ss"})
 
@@ -60,8 +101,11 @@ class AlertJob:
 
 # Reading the alert emails
 
+
 def is_configured() -> bool:
-    return bool(os.environ.get("GMAIL_ADDRESS") and os.environ.get("GMAIL_APP_PASSWORD"))
+    return bool(
+        os.environ.get("GMAIL_ADDRESS") and os.environ.get("GMAIL_APP_PASSWORD")
+    )
 
 
 def connect() -> imaplib.IMAP4_SSL:
@@ -77,9 +121,7 @@ def imap_date(day: date) -> str:
 def find_alert_ids(connection: imaplib.IMAP4_SSL, lookback_days: int) -> list[bytes]:
     connection.select("INBOX", readonly=True)
     since = imap_date(date.today() - timedelta(days=lookback_days))
-    status, data = connection.search(
-        None, "FROM", f'"{ALERT_SENDER}"', "SINCE", since
-    )
+    status, data = connection.search(None, "FROM", f'"{ALERT_SENDER}"', "SINCE", since)
     if status != "OK":
         raise RuntimeError(f"IMAP search failed: {status}")
     return data[0].split()
@@ -158,6 +200,7 @@ def fetch_alert_jobs(lookback_days: int = LOOKBACK_DAYS) -> list[AlertJob]:
 
 # Finding the original posting with Exa
 
+
 def words(text: str) -> list[str]:
     return re.findall(r"\w+", text.lower())
 
@@ -168,7 +211,9 @@ def title_words(title: str, ignored_text: str = "") -> set[str]:
     return {word for word in words(cleaned) if word not in ignored}
 
 
-def match_quality(alert_title: str, result_title: str, ignored_text: str) -> tuple[float, float]:
+def match_quality(
+    alert_title: str, result_title: str, ignored_text: str
+) -> tuple[float, float]:
     """Share of the alert title found in the result title, and the reverse."""
     alert_words = title_words(alert_title, ignored_text)
     result_words = title_words(result_title, ignored_text)
@@ -180,7 +225,8 @@ def match_quality(alert_title: str, result_title: str, ignored_text: str) -> tup
 
 def company_words(company: str) -> set[str]:
     return {
-        word for word in words(company.lower().translate(UMLAUTS))
+        word
+        for word in words(company.lower().translate(UMLAUTS))
         if word not in GENERIC_COMPANY_WORDS
     }
 
@@ -220,7 +266,9 @@ def find_original(job: AlertJob) -> dict:
     for result in results:
         if not result.get("text"):
             continue
-        coverage, reverse = match_quality(job.title, result.get("title") or "", ignored_text)
+        coverage, reverse = match_quality(
+            job.title, result.get("title") or "", ignored_text
+        )
         if coverage < MIN_TITLE_COVERAGE:
             continue
         if is_employer_url(result["url"], job.company):
@@ -251,8 +299,10 @@ def find_original(job: AlertJob) -> dict:
 def main() -> None:
     sample_size = 5
     jobs = fetch_alert_jobs()
-    print(f"{len(jobs)} unique jobs in the last {LOOKBACK_DAYS} days, "
-          f"looking up the first {sample_size}")
+    print(
+        f"{len(jobs)} unique jobs in the last {LOOKBACK_DAYS} days, "
+        f"looking up the first {sample_size}"
+    )
     for job in jobs[:sample_size]:
         original = find_original(job)
         print(f"\n{job.title} | {job.company}")
