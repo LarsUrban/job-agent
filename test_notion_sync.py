@@ -28,7 +28,6 @@ def run(rows, match_pairs):
     # match_pairs maps a page id to the page id the model would match it with.
     # Returns the kept page ids and the Notion requests that were sent.
     requests = []
-    by_id = {row["page_id"]: row for row in rows}
     original_matches = notion_sync.find_title_matches
     original_request = notion_sync.notion_request
 
@@ -36,8 +35,13 @@ def run(rows, match_pairs):
         # Like the real check, a row only matches rows sorted before it
         matches = []
         for index, row in enumerate(sorted_rows):
-            match = by_id.get(match_pairs.get(row["page_id"]))
-            matches.append(match if match in sorted_rows[:index] else None)
+            wanted = match_pairs.get(row["page_id"]) or []
+            wanted = [wanted] if isinstance(wanted, str) else wanted
+            earlier = sorted(
+                sorted_rows[:index],
+                key=lambda earlier_row: earlier_row["status"] in notion_sync.CLOSED_STATUSES,
+            )
+            matches.append(next((r for r in earlier if r["page_id"] in wanted), None))
         return matches
 
     notion_sync.find_title_matches = fake_matches
@@ -130,6 +134,55 @@ def test_chain_of_duplicates_keeps_oldest():
     last_notes = [body for path, body in requests if path == "/pages/first" and "properties" in body][-1]
     text = "".join(part["text"]["content"] for part in last_notes["properties"]["Notes"]["rich_text"])
     assert "Second note" in text and "Third note" in text
+
+
+def note_updates(requests, page_id):
+    return [
+        "".join(part["text"]["content"] for part in body["properties"]["Notes"]["rich_text"])
+        for path, body in requests
+        if path == f"/pages/{page_id}" and body and "properties" in body
+    ]
+
+
+def test_closed_row_does_not_remove_new_row():
+    closed = make_row("closed", status="closed", created="2026-11-25")
+    newer = make_row("new", created="2026-11-28", notes="Looks good")
+    kept, requests = run([newer, closed], {"new": "closed"})
+    assert kept == ["closed", "new"]
+    assert trashed(requests) == []
+    notes = note_updates(requests, "new")
+    assert len(notes) == 1
+    assert notes[0].startswith("Looks good\n\nEarlier posting of this position was closed")
+    assert notes[0].endswith(closed["url"])
+
+
+def test_closed_note_is_added_only_once():
+    closed = make_row("closed", status="closed", created="2026-11-25")
+    note = f"Earlier posting of this position was closed: {closed['url']}"
+    newer = make_row("new", created="2026-11-28", notes=note)
+    kept, requests = run([newer, closed], {"new": "closed"})
+    assert kept == ["closed", "new"]
+    assert requests == []
+
+
+def test_open_match_wins_over_closed():
+    closed = make_row("closed", status="closed", created="2026-11-20")
+    older = make_row("old", created="2026-11-25")
+    newer = make_row("new", created="2026-11-28")
+    # The old row repeats the closed one, the new row repeats both
+    kept, requests = run([newer, older, closed], {"old": "closed", "new": ["old", "closed"]})
+    assert kept == ["closed", "old"]
+    assert trashed(requests) == ["new"]
+    assert len(note_updates(requests, "old")) == 1
+
+
+def test_same_link_as_closed_row_is_removed():
+    link = "https://careers.roche.com/job/1"
+    closed = make_row("closed", status="closed", created="2026-11-25", url=link)
+    newer = make_row("new", created="2026-11-28", url=link)
+    kept, requests = run([newer, closed], {})
+    assert kept == ["closed"]
+    assert trashed(requests) == ["new"]
 
 
 if __name__ == "__main__":

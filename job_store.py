@@ -207,22 +207,48 @@ def is_reposting(title, company, location, salary, stored):
     )
 
 
+# A stored job with one of these statuses does not hide a new posting of the
+# same position. The position may have opened again, so the new posting is
+# kept and only points to the earlier one.
+CLOSED_STATUSES = {"closed"}
+
+
+def matching_jobs(title, company, location, salary):
+    """Yields (url, status) of stored jobs that are the same position, oldest first."""
+    if not title or not company:
+        return
+    key = (normalize_company(company), normalize_title(title))
+    with sqlite3.connect(DB_PATH) as connection:
+        rows = connection.execute(
+            "SELECT url, status, title, company, location, salary FROM jobs "
+            "ORDER BY first_seen"
+        ).fetchall()
+    for stored_url, stored_status, *stored in rows:
+        stored_title, stored_company = stored[0], stored[1]
+        if (
+            normalize_company(stored_company), normalize_title(stored_title)
+        ) == key or is_reposting(title, company, location, salary, stored):
+            yield stored_url, stored_status
+
+
 def find_known_job(url, title="", company="", location=None, salary=None):
-    """Returns the url of the stored job that this posting repeats, or None."""
+    """Returns the url of the stored job that this posting repeats, or None.
+    The same link always counts. Otherwise jobs with a closed status are
+    skipped, see find_closed_posting."""
     with sqlite3.connect(DB_PATH) as connection:
         if connection.execute("SELECT 1 FROM jobs WHERE url = ?", (url,)).fetchone():
             return url
-        if not title or not company:
-            return None
-        key = (normalize_company(company), normalize_title(title))
-        rows = connection.execute(
-            "SELECT url, title, company, location, salary FROM jobs ORDER BY first_seen"
-        ).fetchall()
-    for stored_url, *stored in rows:
-        stored_title, stored_company = stored[0], stored[1]
-        if (normalize_company(stored_company), normalize_title(stored_title)) == key:
+    for stored_url, stored_status in matching_jobs(title, company, location, salary):
+        if stored_status not in CLOSED_STATUSES:
             return stored_url
-        if is_reposting(title, company, location, salary, stored):
+    return None
+
+
+def find_closed_posting(title, company, location=None, salary=None):
+    """Returns the url of a stored job with a closed status that is the same
+    position, or None."""
+    for stored_url, stored_status in matching_jobs(title, company, location, salary):
+        if stored_status in CLOSED_STATUSES:
             return stored_url
     return None
 

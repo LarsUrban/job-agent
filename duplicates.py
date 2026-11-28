@@ -4,6 +4,7 @@ import sqlite3
 import job_store
 from extract import ask_model, parse_json
 from job_store import (
+    CLOSED_STATUSES,
     main_city,
     normalize_title,
     parse_salary_range,
@@ -132,13 +133,14 @@ def could_be_same_position(job, stored):
 def find_stored_same_position(job):
     """Asks the model whether a stored job of the same company is the same
     position. job is a dict with title, company, location and salary.
-    Returns the url of the stored job, or None."""
+    Returns the stored job as a dict with url and status, or None. Jobs with
+    an open status are offered first, so they win over closed ones."""
     if not job.get("title") or not job.get("company"):
         return None
     with sqlite3.connect(job_store.DB_PATH) as connection:
         connection.row_factory = sqlite3.Row
         rows = connection.execute(
-            "SELECT url, title, company, location, salary FROM jobs "
+            "SELECT url, status, title, company, location, salary FROM jobs "
             "WHERE title != '' AND status NOT IN ('not_a_job', 'excluded_title') "
             "ORDER BY first_seen"
         ).fetchall()
@@ -148,7 +150,7 @@ def find_stored_same_position(job):
         if same_company(job["company"], row["company"])
         and could_be_same_position(job, dict(row))
     ]
+    candidates.sort(key=lambda candidate: candidate["status"] in CLOSED_STATUSES)
     if not candidates:
         return None
-    match = find_same_position(job, candidates)
-    return match["url"] if match else None
+    return find_same_position(job, candidates)

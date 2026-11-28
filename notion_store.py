@@ -105,6 +105,10 @@ def date_value(iso_date):
     return {"date": {"start": iso_date} if iso_date else None}
 
 
+def earlier_posting_note(url):
+    return f"Earlier posting of this position was closed: {url}"
+
+
 def add_job_page(job):
     properties = {
         "Title": {
@@ -122,6 +126,8 @@ def add_job_page(job):
         "Link": {"url": job["url"]},
         "Reason": text_value(job.get("fit_reason")),
     }
+    if job.get("notes"):
+        properties["Notes"] = text_value(job["notes"])
     if job.get("category"):
         properties["Track"] = {"select": {"name": job["category"]}}
     notion_request(

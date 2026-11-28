@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from duplicates import find_same_position, init_pair_cache
 from job_store import (
+    CLOSED_STATUSES,
     add_job,
     init_db,
     is_known,
@@ -14,6 +15,7 @@ from job_boards import is_job_board_url
 from notion_store import (
     MAX_TEXT_LENGTH,
     STATUS_FROM_NOTION,
+    earlier_posting_note,
     fetch_all_pages,
     notion_request,
 )
@@ -84,14 +86,18 @@ def find_same_position_safely(row, candidates):
 def find_title_matches(rows):
     # For every row, look for the same position among the earlier rows of the
     # same company. The model calls are independent, so they run in parallel.
+    # Closed rows come last, so a match with an open row wins.
     candidate_lists = [
-        [
-            earlier_row
-            for earlier_row in rows[:index]
-            if row["title"]
-            and earlier_row["title"]
-            and same_company(row["company"], earlier_row["company"])
-        ]
+        sorted(
+            (
+                earlier_row
+                for earlier_row in rows[:index]
+                if row["title"]
+                and earlier_row["title"]
+                and same_company(row["company"], earlier_row["company"])
+            ),
+            key=lambda earlier_row: earlier_row["status"] in CLOSED_STATUSES,
+        )
         for index, row in enumerate(rows)
     ]
     with ThreadPoolExecutor(max_workers=PARALLEL_MODEL_CALLS) as executor:
@@ -123,30 +129,45 @@ def plain_parts(text):
     ]
 
 
+def append_notes(row, heading, added_notes, added_rich_text, dry_run):
+    # Appends a heading and text to the notes of row, keeping the formatting
+    # of what is already there.
+    if row["notes"]:
+        heading = "\n\n" + heading
+    parts = (
+        [writable_part(part) for part in row["notes_rich_text"]]
+        + plain_parts(heading)
+        + [writable_part(part) for part in added_rich_text]
+    )
+    row["notes"] = row["notes"] + heading + added_notes
+    if len(parts) > MAX_RICH_TEXT_PARTS:
+        parts = plain_parts(row["notes"])[:MAX_RICH_TEXT_PARTS]
+    row["notes_rich_text"] = parts
+    if not dry_run:
+        notion_request(
+            "PATCH",
+            f"/pages/{row['page_id']}",
+            {"properties": {"Notes": {"rich_text": parts}}},
+        )
+
+
 def merge_notes(original, duplicate, dry_run):
     # Appends the notes of the duplicate to the notes of the kept row, so
     # nothing you wrote is lost when the duplicate goes to the trash.
     if not duplicate["notes"]:
         return
     heading = f"Notes from removed duplicate {duplicate['title']}\n"
-    if original["notes"]:
-        heading = "\n\n" + heading
-    parts = (
-        [writable_part(part) for part in original["notes_rich_text"]]
-        + plain_parts(heading)
-        + [writable_part(part) for part in duplicate["notes_rich_text"]]
-    )
-    original["notes"] = original["notes"] + heading + duplicate["notes"]
-    if len(parts) > MAX_RICH_TEXT_PARTS:
-        parts = plain_parts(original["notes"])[:MAX_RICH_TEXT_PARTS]
-    original["notes_rich_text"] = parts
+    append_notes(original, heading, duplicate["notes"], duplicate["notes_rich_text"], dry_run)
     print(f"   notes:  moved to {original['title']}")
-    if not dry_run:
-        notion_request(
-            "PATCH",
-            f"/pages/{original['page_id']}",
-            {"properties": {"Notes": {"rich_text": parts}}},
-        )
+
+
+def note_closed_posting(row, closed_row, dry_run):
+    # Points a new row to the earlier posting you closed. Runs on every sync,
+    # so the note is only added once.
+    link = closed_row["url"] or closed_row["title"]
+    if link in row["notes"]:
+        return
+    append_notes(row, earlier_posting_note(link), "", [], dry_run)
 
 
 def prefer_employer_link(original, duplicate, dry_run):
@@ -187,6 +208,16 @@ def remove_duplicates(rows, dry_run=False):
         # A title match can point to a row that was removed itself, then the
         # row that was kept in its place is the original.
         original = kept_row_of_removed.get(original["page_id"], original)
+        same_link = bool(row["url"]) and normalize_url(row["url"]) == normalize_url(original["url"])
+        if original["status"] in CLOSED_STATUSES and not same_link and not worked_on(row):
+            # The position may have opened again, so the new row stays.
+            print(
+                f"Earlier posting was closed, kept: {row['title']} | {row['company']}\n"
+                f"   of:     {original['title']} | {original['company']}"
+            )
+            note_closed_posting(row, original, dry_run)
+            kept.append(row)
+            continue
         if worked_on(row):
             # Rows are sorted with worked on rows first, so both rows were
             # worked on. Never remove a row whose status you changed.

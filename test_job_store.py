@@ -4,6 +4,7 @@ from pathlib import Path
 import job_store
 from job_store import (
     add_job,
+    find_closed_posting,
     find_known_job,
     init_db,
     main_city,
@@ -135,6 +136,32 @@ def test_find_known_job_same_link_and_title():
         assert find_known_job(ROCHE_URL) == ROCHE_URL
         assert find_known_job("https://example.com/other", "Machine Learning Scientist – Quantum Chemistry", "Roche AG") is None
         assert find_known_job("https://example.com/other", "Machine Learning Scientist – Quantum Chemistry", ROCHE) == ROCHE_URL
+
+    with_roche_database(check)
+
+
+def test_closed_job_does_not_hide_new_posting():
+    def check():
+        job_store.set_job_status(ROCHE_URL, "closed")
+        repost = (ROCHE_REPOST_URL, "Senior Quantum Chemistry ML Scientist", ROCHE, "Basel", "99,000 - 154,000 CHF")
+        assert find_known_job(*repost) is None
+        assert find_closed_posting(*repost[1:]) == ROCHE_URL
+        # Same title also only points to the closed job
+        same_title = ("https://example.com/other", "Machine Learning Scientist - Quantum Chemistry", ROCHE)
+        assert find_known_job(*same_title) is None
+        assert find_closed_posting(*same_title[1:]) == ROCHE_URL
+        # The same link stays known
+        assert find_known_job(ROCHE_URL) == ROCHE_URL
+
+    with_roche_database(check)
+
+
+def test_open_job_wins_over_closed():
+    def check():
+        job_store.set_job_status(ROCHE_URL, "closed")
+        add_job("https://example.com/open", "Machine Learning Scientist - Quantum Chemistry", ROCHE)
+        found = find_known_job("https://example.com/new", "Machine Learning Scientist - Quantum Chemistry", ROCHE)
+        assert found == "https://example.com/open"
 
     with_roche_database(check)
 

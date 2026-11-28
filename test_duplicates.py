@@ -53,12 +53,12 @@ def run_with_fake_model(answer, check):
 
 def test_find_stored_same_position_match():
     def check(prompts):
-        assert find_stored_same_position(NEW_JOB) == STORED_URL
+        assert find_stored_same_position(NEW_JOB)["url"] == STORED_URL
         assert len(prompts) == 1
         assert "Novartis" not in prompts[0]
         assert "Quantum Chemistry Scientist" not in prompts[0]
         # The second call uses the cached answer
-        assert find_stored_same_position(NEW_JOB) == STORED_URL
+        assert find_stored_same_position(NEW_JOB)["url"] == STORED_URL
         assert len(prompts) == 1
 
     run_with_fake_model('{"matches": [1]}', check)
@@ -72,6 +72,26 @@ def test_find_stored_same_position_no_match():
         assert len(prompts) == 1
 
     run_with_fake_model('{"matches": []}', check)
+
+
+def test_find_repeat_in_pipeline():
+    import pipeline
+
+    def check(prompts):
+        # Open stored job, the model match makes it a duplicate
+        assert pipeline.find_repeat("https://example.com/a", NEW_JOB["title"], ROCHE, "Basel", None) == (True, None)
+        # Closed stored job, the new posting stays and points to it
+        job_store.set_job_status(STORED_URL, "closed")
+        duplicates.init_pair_cache()
+        assert pipeline.find_repeat("https://example.com/a", NEW_JOB["title"], ROCHE, "Basel", None) == (False, STORED_URL)
+        # Same salary rule without the model also only points to the closed job
+        assert pipeline.find_repeat(
+            "https://example.com/b", NEW_JOB["title"], ROCHE, "Basel", "99,000 - 154,000 CHF"
+        ) == (False, STORED_URL)
+        # Same link stays a duplicate
+        assert pipeline.find_repeat(STORED_URL, NEW_JOB["title"], ROCHE, "Basel", None) == (True, None)
+
+    run_with_fake_model('{"matches": [1]}', check)
 
 
 if __name__ == "__main__":

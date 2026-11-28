@@ -8,13 +8,20 @@ from datetime import date
 from careers import fetch_career_jobs
 from duplicates import find_stored_same_position, init_pair_cache
 from extract import extract_details
-from job_store import DB_PATH, add_job, init_db, is_known
+from job_store import (
+    CLOSED_STATUSES,
+    DB_PATH,
+    add_job,
+    find_closed_posting,
+    init_db,
+    is_known,
+)
 from linkedin_alerts import fetch_alert_jobs, find_original
 from notify import send_email
 from score import score_job
 from search import search_jobs
 from search_config import load_search_config
-from notion_store import add_job_page, fetch_all_pages
+from notion_store import add_job_page, earlier_posting_note, fetch_all_pages
 from notion_sync import read_page, sync_from_notion
 
 SECONDS_BETWEEN_MODEL_CALLS = 1
@@ -46,13 +53,23 @@ def notion_enabled():
     )
 
 
-def repeats_stored_position(title, company, location, salary):
+def find_repeat(url, title, company, location, salary):
+    """Returns (is_duplicate, closed_url). A posting that repeats a stored
+    open job is a duplicate. One that only repeats a closed job is kept, and
+    closed_url points to the earlier posting."""
+    if is_known(url, title, company, location, salary):
+        return True, None
     job = {"title": title, "company": company, "location": location, "salary": salary}
     try:
-        return find_stored_same_position(job) is not None
+        match = find_stored_same_position(job)
     except Exception as error:
         print(f"   ! duplicate check failed, keeping job: {error}")
-        return False
+        match = None
+    if match and match["status"] not in CLOSED_STATUSES:
+        return True, None
+    if match:
+        return False, match["url"]
+    return False, find_closed_posting(title, company, location, salary)
 
 
 def process_job(job, category):
@@ -85,16 +102,14 @@ def process_job(job, category):
     salary = details.get("salary") or None
     posted_date = job["posted_date"] or None
 
+    closed_url = None
     if not details.get("is_job_posting"):
         status = "not_a_job"
     elif details.get("country") not in load_search_config().countries:
         status = "wrong_country"
-    elif is_known(job["url"], title, company, location, salary):
-        status = "duplicate"
-    elif repeats_stored_position(title, company, location, salary):
-        status = "duplicate"
     else:
-        status = "new"
+        is_duplicate, closed_url = find_repeat(job["url"], title, company, location, salary)
+        status = "duplicate" if is_duplicate else "new"
 
     fit_score = None
     fit_reason = None
@@ -137,7 +152,10 @@ def process_job(job, category):
         "category": category,
         "fit_score": fit_score or 0,
         "fit_reason": fit_reason or "",
+        "notes": earlier_posting_note(closed_url) if closed_url else "",
     }
+    if closed_url:
+        print(f"   earlier posting was closed: {closed_url}")
 
     if notion_enabled():
         try:
