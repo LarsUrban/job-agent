@@ -52,12 +52,12 @@ Programs on this computer
   ssh-keygen   creates the key that lets the daily run save its results
 
 Accounts
-  GitHub              required   stores the code and runs it twice a day
-  Exa                 required   web search for job postings
-  Anthropic Console   required   the AI model that reads and rates the jobs
-  Notion              optional   job board
-  Resend              optional   daily email
-  Gmail               optional   reads your LinkedIn job alerts
+  GitHub                required   stores the code and runs it twice a day
+  Exa                   required   web search for job postings
+  Anthropic Console     required   the AI model that reads and rates the jobs
+  Notion                optional   job board
+  Resend                optional   daily email
+  LinkedIn job alerts   optional   reads the alert emails from your Gmail inbox
 
 EOF
 

@@ -45,6 +45,8 @@ notify = 6
 # that are still marked New or Watch, as a reminder to apply.
 remind = 7
 
+# Optional. Only used when LinkedIn job alerts are set up in ./setup.sh.
+# Without this section, jobs from the alerts are filed under the first track.
 [linkedin]
 # Track under which jobs from LinkedIn job alert emails are filed.
 track = "product"
