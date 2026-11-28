@@ -6,6 +6,11 @@ search.search_jobs, so the pipeline can process both sources the same way.
 Postings with a known location outside Germany, Austria and Switzerland are
 dropped here already, to save model calls later.
 
+For companies whose career site has no open API (for example Workday or SAP
+SuccessFactors), the board type "exa" searches their career domains with Exa
+instead. To save Exa credits, each of these boards is searched only every
+EXA_ROTATION_DAYS days, in turns.
+
 The list of companies is read from a TOML file (see
 career_boards.example.toml). Its path is taken from the environment variable
 CAREER_BOARDS_PATH, by default ../job-agent-data/career_boards.toml.
@@ -17,16 +22,25 @@ Usage for a quick test:
 import os
 import re
 import tomllib
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from xml.etree import ElementTree
 
 import requests
 from markdownify import markdownify
 
+from job_store import is_known
+from search import search_new_jobs
+
 TIMEOUT_SECONDS = 30
 MAX_TEXT_CHARACTERS = 3000
 SMARTRECRUITERS_PAGE_SIZE = 100
+EXA_ROTATION_DAYS = int(os.environ.get("EXA_ROTATION_DAYS", "3"))
+EXA_DEFAULT_DOMAINS = ["myworkdayjobs.com", "successfactors.com", "successfactors.eu"]
+EXA_ROLES_BY_CATEGORY = {
+    "science": "scientists or software engineers",
+    "consulting": "consultants",
+}
 
 DEFAULT_BOARDS_PATH = (
     Path(__file__).resolve().parent.parent / "job-agent-data" / "career_boards.toml"
@@ -270,12 +284,26 @@ def fetch_smartrecruiters(board):
     return jobs
 
 
+def fetch_exa(board):
+    roles = EXA_ROLES_BY_CATEGORY.get(board["category"], "experienced professionals")
+    query = board.get("query") or (
+        f"Job posting at {board['company']} in Germany, Austria or Switzerland "
+        f"for {roles}"
+    )
+    return search_new_jobs(
+        query,
+        board.get("domains") or EXA_DEFAULT_DOMAINS,
+        is_known,
+    )
+
+
 ATS_FETCHERS = {
     "greenhouse": fetch_greenhouse,
     "lever": fetch_lever,
     "ashby": fetch_ashby,
     "personio": fetch_personio,
     "smartrecruiters": fetch_smartrecruiters,
+    "exa": fetch_exa,
 }
 
 
@@ -295,16 +323,31 @@ def load_boards():
     return boards
 
 
+def boards_for_today(boards):
+    """Return all API boards and today's share of the Exa boards."""
+    today = date.today().toordinal()
+    selected = []
+    exa_index = 0
+    for board in boards:
+        if board["ats"] != "exa":
+            selected.append(board)
+            continue
+        if exa_index % EXA_ROTATION_DAYS == today % EXA_ROTATION_DAYS:
+            selected.append(board)
+        exa_index += 1
+    return selected
+
+
 def fetch_career_jobs():
     """Return a list of (category, job) pairs from all career boards."""
     results = []
-    for board in load_boards():
+    for board in boards_for_today(load_boards()):
         try:
             jobs = ATS_FETCHERS[board["ats"]](board)
         except Exception as error:
             print(f"! career board {board['company']} failed: {error}")
             continue
-        print(f"Career board {board['company']}: {len(jobs)} DACH job(s)")
+        print(f"Career board {board['company']}: {len(jobs)} job(s)")
         results.extend((board["category"], job) for job in jobs)
     return results
 
