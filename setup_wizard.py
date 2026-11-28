@@ -328,11 +328,12 @@ SERVICES = [
         optional=True,
     ),
     Service(
-        "Gmail (optional)",
-        "Reads your LinkedIn job alerts. Needs an app password from "
-        "https://myaccount.google.com/apppasswords",
+        "LinkedIn job alerts (optional)",
+        "Reads your LinkedIn job alerts from Gmail. Set up job alerts on LinkedIn first, "
+        "then turn on 2-step verification for your Google account and create an "
+        "app password at https://myaccount.google.com/apppasswords",
         [
-            Field("GMAIL_ADDRESS", "Gmail address", normalize=lower_case),
+            Field("GMAIL_ADDRESS", "Gmail address that gets the alerts", normalize=lower_case),
             Field("GMAIL_APP_PASSWORD", "Gmail app password", secret=True, normalize=without_spaces),
         ],
         check_gmail,
