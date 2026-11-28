@@ -32,6 +32,7 @@ Return only a JSON object with these keys:
 - "gaps": a list of up to three short points where the candidate does not match
 
 Be honest and critical. Do not inflate the score.
+Write about the candidate in the third person, for example "the candidate" or "their profile". Never address the candidate as "you" or "your".
 
 Candidate profile:
 {profile}
