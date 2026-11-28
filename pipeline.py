@@ -6,6 +6,7 @@ import time
 from datetime import date
 
 from careers import fetch_career_jobs
+from duplicates import find_stored_same_position, init_pair_cache
 from extract import extract_details
 from job_store import DB_PATH, add_job, init_db, is_known
 from linkedin_alerts import fetch_alert_jobs, find_original
@@ -45,6 +46,15 @@ def notion_enabled():
     )
 
 
+def repeats_stored_position(title, company, location, salary):
+    job = {"title": title, "company": company, "location": location, "salary": salary}
+    try:
+        return find_stored_same_position(job) is not None
+    except Exception as error:
+        print(f"   ! duplicate check failed, keeping job: {error}")
+        return False
+
+
 def process_job(job, category):
     if is_known(job["url"]):
         return None
@@ -80,6 +90,8 @@ def process_job(job, category):
     elif details.get("country") not in load_search_config().countries:
         status = "wrong_country"
     elif is_known(job["url"], title, company, location, salary):
+        status = "duplicate"
+    elif repeats_stored_position(title, company, location, salary):
         status = "duplicate"
     else:
         status = "new"
@@ -303,6 +315,7 @@ def notify(new_jobs):
 def main():
     config = load_search_config()
     init_db()
+    init_pair_cache()
     sync_from_notion()
     new_jobs = []
     for track in config.tracks:
