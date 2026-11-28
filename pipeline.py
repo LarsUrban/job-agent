@@ -1,5 +1,6 @@
 import html
 import os
+import re
 import time
 
 from careers import fetch_career_jobs
@@ -30,6 +31,19 @@ SECONDS_BETWEEN_MODEL_CALLS = 1
 MIN_SCORE_TO_SHOW = 5
 MIN_SCORE_TO_NOTIFY = 6
 
+# Titles matching this pattern are skipped before any model call, because they
+# are internships, student jobs, apprenticeships, theses or recruiting events.
+EXCLUDED_TITLE_PATTERN = re.compile(
+    r"\b("
+    r"praktik\w*|intern|interns|internships?|werkstudent\w*|working students?|"
+    r"ausbildung\w*|apprentice\w*|duales studium|dual stud\w*|"
+    r"abschlussarbeit\w*|bachelorarbeit\w*|masterarbeit\w*|thesis|"
+    r"summer associates?|minijob\w*|aushilfe\w*|"
+    r"livestream|workshop|recruiting-event"
+    r")\b",
+    re.IGNORECASE,
+)
+
 
 def notion_enabled():
     return bool(
@@ -39,6 +53,19 @@ def notion_enabled():
 
 def process_job(job, category):
     if is_known(job["url"]):
+        return None
+
+    if EXCLUDED_TITLE_PATTERN.search(job["title"]):
+        # Store the job so it is skipped right away in later runs.
+        add_job(
+            job["url"],
+            job["title"],
+            "",
+            job["posted_date"] or None,
+            "excluded_title",
+            category=category,
+        )
+        print(f"   excluded_title     -  {job['title'][:60]}")
         return None
 
     try:
