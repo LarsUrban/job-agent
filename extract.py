@@ -1,8 +1,16 @@
 import json
+import os
 import re
 
 import requests
-from litellm import Router
+
+# litellm loads a .env file on import by default, searching upwards from its
+# own install folder in .venv. That silently pulls in the keys of the project
+# .env, even when a run was given a different one. Settings must only come
+# from the environment, for example via "uv run --env-file", so switch it off.
+os.environ.setdefault("LITELLM_MODE", "PRODUCTION")
+
+from litellm import Router  # noqa: E402 (must come after LITELLM_MODE is set)
 
 from search_config import load_search_config
 
