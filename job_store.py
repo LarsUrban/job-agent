@@ -1,6 +1,7 @@
 import os
 import re
 import sqlite3
+import unicodedata
 from datetime import date
 from pathlib import Path
 
@@ -84,6 +85,91 @@ def same_company(first, second):
         return True
     shorter, longer = sorted([first_words, second_words], key=len)
     return len(shorter) >= 2 and longer[: len(shorter)] == shorter
+
+
+CURRENCIES = {
+    "chf": "CHF",
+    "eur": "EUR",
+    "€": "EUR",
+    "usd": "USD",
+    "$": "USD",
+    "gbp": "GBP",
+    "£": "GBP",
+    "czk": "CZK",
+    "kč": "CZK",
+}
+CURRENCY_PATTERN = re.compile(
+    "|".join(re.escape(symbol) for symbol in CURRENCIES), re.IGNORECASE
+)
+# A number with thousands groups ("99,000", "66.900,00", "90'000", "29 662")
+# or a plain number ("99", "99.5"), optionally followed by k. Numbers
+# followed by % are bonus shares, not salary.
+SALARY_NUMBER_PATTERN = re.compile(
+    r"(\d{1,3}(?:[.,'’  ]\d{3})+(?:[.,]\d{1,2})?|\d+(?:[.,]\d{1,2})?)"
+    r"(\s*k)?(?!\s*%)",
+    re.IGNORECASE,
+)
+# Values below this are read as thousands, e.g. "99 - 154 CHF".
+THOUSANDS_THRESHOLD = 1000
+
+CITY_SEPARATORS = re.compile(r",|·|/|\bor\b|\boder\b|\(")
+CITY_ALIASES = {
+    "munchen": "munich",
+    "koln": "cologne",
+    "zurich": "zurich",
+    "zuerich": "zurich",
+    "genf": "geneva",
+    "geneve": "geneva",
+    "wien": "vienna",
+    "nurnberg": "nuremberg",
+}
+
+
+def salary_number(text, has_k):
+    # Drops cents and thousands separators: "66.900,00" -> 66900, "99.5" -> 99.5
+    if re.fullmatch(r"\d+[.,]\d{1,2}", text):
+        value = float(text.replace(",", "."))
+    else:
+        value = float(re.sub(r"\D", "", re.sub(r"[.,]\d{1,2}$", "", text)))
+    if has_k or value < THOUSANDS_THRESHOLD:
+        value *= 1000
+    return round(value)
+
+
+def parse_salary_range(salary):
+    """Returns (low, high, currency) or None when no amount with a currency is found."""
+    text = salary or ""
+    currency_match = CURRENCY_PATTERN.search(text)
+    if not currency_match:
+        return None
+    numbers = [
+        salary_number(match.group(1), bool(match.group(2)))
+        for match in SALARY_NUMBER_PATTERN.finditer(text)
+    ][:2]
+    if not numbers:
+        return None
+    return min(numbers), max(numbers), CURRENCIES[currency_match.group(0).lower()]
+
+
+def same_salary_range(first, second):
+    first_range = parse_salary_range(first)
+    second_range = parse_salary_range(second)
+    return first_range is not None and first_range == second_range
+
+
+def main_city(location):
+    # First place named in the location, without accents and in English
+    # where a common alias exists: "München, Bayern" -> "munich"
+    first_part = CITY_SEPARATORS.split(location or "")[0]
+    plain = unicodedata.normalize("NFKD", first_part.lower())
+    plain = "".join(char for char in plain if not unicodedata.combining(char))
+    city = "".join(re.findall(r"[a-z0-9]+", plain.replace("ß", "ss")))
+    return CITY_ALIASES.get(city, city)
+
+
+def same_city(first, second):
+    first_city = main_city(first)
+    return bool(first_city) and first_city != "remote" and first_city == main_city(second)
 
 
 def normalize_title(title):
