@@ -1,14 +1,18 @@
 import os
+import sys
+from concurrent.futures import ThreadPoolExecutor
 
+from duplicates import find_same_position, init_pair_cache
 from job_store import (
     add_job,
     init_db,
     is_known,
-    normalize_company,
-    normalize_title,
+    same_company,
     set_job_status,
 )
 from notion_store import STATUS_FROM_NOTION, fetch_all_pages, notion_request
+
+PARALLEL_MODEL_CALLS = 8
 
 
 def notion_enabled():
@@ -54,15 +58,35 @@ def read_page(page):
     }
 
 
-def duplicate_keys(row):
-    keys = []
-    if row["url"]:
-        keys.append(("url", row["url"].rstrip("/").lower()))
-    if row["company"] and row["title"]:
-        keys.append(
-            ("job", normalize_company(row["company"]), normalize_title(row["title"]))
-        )
-    return keys
+def normalize_url(url):
+    return (url or "").rstrip("/").lower()
+
+
+def find_same_position_safely(row, candidates):
+    if not candidates:
+        return None
+    try:
+        return find_same_position(row, candidates)
+    except Exception as error:
+        print(f"! duplicate check failed, keeping row: {error}")
+        return None
+
+
+def find_title_matches(rows):
+    # For every row, look for the same position among the earlier rows of the
+    # same company. The model calls are independent, so they run in parallel.
+    candidate_lists = [
+        [
+            earlier_row
+            for earlier_row in rows[:index]
+            if row["title"]
+            and earlier_row["title"]
+            and same_company(row["company"], earlier_row["company"])
+        ]
+        for index, row in enumerate(rows)
+    ]
+    with ThreadPoolExecutor(max_workers=PARALLEL_MODEL_CALLS) as executor:
+        return list(executor.map(find_same_position_safely, rows, candidate_lists))
 
 
 def keep_priority(row):
@@ -72,19 +96,31 @@ def keep_priority(row):
     return (not worked_on, not has_notes, row["created_time"])
 
 
-def remove_duplicates(rows):
-    seen = set()
+def remove_duplicates(rows, dry_run=False):
+    rows = sorted(rows, key=keep_priority)
+    title_matches = find_title_matches(rows)
     kept = []
     removed = 0
-    for row in sorted(rows, key=keep_priority):
-        keys = duplicate_keys(row)
-        if any(key in seen for key in keys):
-            notion_request("PATCH", f"/pages/{row['page_id']}", {"in_trash": True})
-            print(f"Moved duplicate to Notion trash: {row['title']} | {row['company']}")
-            removed += 1
+    for row, title_match in zip(rows, title_matches):
+        original = next(
+            (
+                kept_row
+                for kept_row in kept
+                if row["url"]
+                and normalize_url(row["url"]) == normalize_url(kept_row["url"])
+            ),
+            title_match,
+        )
+        if original is None:
+            kept.append(row)
             continue
-        seen.update(keys)
-        kept.append(row)
+        print(
+            f"Duplicate: {row['title']} | {row['company']}\n"
+            f"   of:     {original['title']} | {original['company']}"
+        )
+        if not dry_run:
+            notion_request("PATCH", f"/pages/{row['page_id']}", {"in_trash": True})
+        removed += 1
     return kept, removed
 
 
@@ -110,12 +146,16 @@ def import_unknown_rows(rows):
     return imported
 
 
-def sync_from_notion():
+def sync_from_notion(dry_run=False):
     if not notion_enabled():
         return
+    init_pair_cache()
     try:
         rows = [read_page(page) for page in fetch_all_pages()]
-        rows, removed = remove_duplicates(rows)
+        rows, removed = remove_duplicates(rows, dry_run)
+        if dry_run:
+            print(f"Dry run: {removed} duplicate(s) found, nothing changed")
+            return
         imported = import_unknown_rows(rows)
         changed = 0
         for row in rows:
@@ -132,4 +172,4 @@ def sync_from_notion():
 
 if __name__ == "__main__":
     init_db()
-    sync_from_notion()
+    sync_from_notion(dry_run="--dry-run" in sys.argv)

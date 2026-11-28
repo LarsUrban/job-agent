@@ -8,6 +8,8 @@ DEFAULT_DB_PATH = Path(__file__).resolve().parent.parent / "job-agent-data" / "j
 DB_PATH = os.environ.get("JOB_DB_PATH", str(DEFAULT_DB_PATH))
 
 LEGAL_SUFFIXES = ["gmbh", "ag", "se", "inc", "ltd", "llc", "co", "kg"]
+FILLER_WORDS = ["und", "and", "fuer", "for", "of", "the", "der", "die", "das"]
+UMLAUTS = {"ä": "ae", "ö": "oe", "ü": "ue", "ß": "ss"}
 
 EXTRA_COLUMNS = {
     "location": "TEXT",
@@ -42,10 +44,35 @@ def init_db():
                 )
 
 
+def company_words(company):
+    text = (company or "").lower()
+    for umlaut, replacement in UMLAUTS.items():
+        text = text.replace(umlaut, replacement)
+    words = re.findall(r"[a-z0-9]+", text)
+    return [
+        word
+        for word in words
+        if word not in LEGAL_SUFFIXES and word not in FILLER_WORDS
+    ]
+
+
 def normalize_company(company):
-    words = re.findall(r"[a-z0-9]+", (company or "").lower())
-    words = [word for word in words if word not in LEGAL_SUFFIXES]
-    return "".join(words)
+    return "".join(company_words(company))
+
+
+def same_company(first, second):
+    # Equal word lists match. A longer name also matches when it only adds
+    # words after a shorter name of at least two words, e.g.
+    # "Helmholtz Zentrum Berlin" and
+    # "Helmholtz-Zentrum Berlin für Materialien und Energie".
+    first_words = company_words(first)
+    second_words = company_words(second)
+    if not first_words or not second_words:
+        return False
+    if first_words == second_words:
+        return True
+    shorter, longer = sorted([first_words, second_words], key=len)
+    return len(shorter) >= 2 and longer[: len(shorter)] == shorter
 
 
 def normalize_title(title):
