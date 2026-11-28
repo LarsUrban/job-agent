@@ -13,3 +13,6 @@ wheels/
 .env
 jobs.db
 candidate_profile.md
+
+# Local notes for Claude Code
+CLAUDE.local.md
