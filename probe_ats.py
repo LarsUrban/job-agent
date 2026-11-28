@@ -1,93 +1,43 @@
-"""Find out which applicant tracking system (ATS) each target company uses.
+"""Find out which applicant tracking system (ATS) a company uses.
 
-For every company, a few candidate board names (slugs) are tried against the
-public job APIs of Greenhouse, Lever, Ashby, Personio, SmartRecruiters,
-Workable and Recruitee. Every hit is printed with the number of open postings
-found. Companies that are already set up in careers.py are not listed here.
+Give company names on the command line or in a text file (one per line).
+For every company, a few board names (slugs) are derived from the name and
+tried against the public job APIs of Greenhouse, Lever, Ashby, Personio,
+SmartRecruiters, Workable and Recruitee. Every hit is printed together with a
+ready-made entry for career_boards.toml.
+
+Extra slugs can be given after a colon, for example "Kipu Quantum: kipu".
 
 Usage:
-    uv run probe_ats.py
+    uv run probe_ats.py "Black Forest Labs" Helsing
+    uv run probe_ats.py --file companies.txt
 """
 
+import argparse
+import re
 from concurrent.futures import ThreadPoolExecutor
 
 import requests
 
 TIMEOUT_SECONDS = 10
-PARALLEL_COMPANIES = 8
+PARALLEL_COMPANIES = 4
 HEADERS = {"User-Agent": "job-agent ATS probe"}
+LEGAL_SUFFIXES = {"gmbh", "ag", "se", "inc", "ltd", "llc", "kg", "co", "sa"}
 
-TARGET_COMPANIES = {
-    # Chemistry and materials
-    "Wacker Chemie": ["wacker", "wackerchemie", "wacker-chemie"],
-    "Linde": ["linde", "lindeplc"],
-    "BASF": ["basf"],
-    "Evonik": ["evonik"],
-    "Covestro": ["covestro"],
-    "Merck KGaA": ["merckgroup", "merck", "merckkgaa"],
-    "Heraeus": ["heraeus"],
-    "Clariant": ["clariant"],
-    # Pharma
-    "Roche": ["roche"],
-    "Novartis": ["novartis"],
-    "Sandoz": ["sandoz"],
-    "Daiichi Sankyo": ["daiichisankyo", "daiichi-sankyo"],
-    "Boehringer Ingelheim": ["boehringeringelheim", "boehringer-ingelheim"],
-    "Bayer": ["bayer"],
-    "Sanofi": ["sanofi"],
-    "Siemens Healthineers": ["siemenshealthineers", "siemens-healthineers"],
-    # Biotech
-    "Tubulis": ["tubulis", "tubulis-gmbh"],
-    "Proteros": ["proteros", "proteros-biostructures"],
-    "ITM Isotope Technologies Munich": ["itm", "itm-radiopharma", "itmradiopharma"],
-    "BioNTech": ["biontech"],
-    "Evotec": ["evotec"],
-    # Computational chemistry, quantum software and AI for molecules
-    "HQS Quantum Simulations": [
-        "hqs",
-        "hqsquantumsimulations",
-        "hqs-quantum-simulations",
-    ],
-    "Quantistry": ["quantistry"],
-    "Schrodinger": ["schrodinger", "schrodingerinc"],
-    "Dassault Systemes (BIOVIA)": ["dassaultsystemes", "3ds"],
-    "planqc": ["planqc", "planqc-gmbh"],
-    # Consulting
-    "d-fine": ["dfine", "d-fine"],
-    "Oliver Wyman": ["oliverwymangroup", "marshmclennan"],
-    "Kearney": ["kearney", "atkearney"],
-    "Strategy&": ["strategyand", "pwc"],
-    "Simon-Kucher": ["simonkucher", "simon-kucher"],
-    "Catenion": ["catenion"],
-    "ZS Associates": ["zsassociates", "zs"],
-    "Putnam": ["putnam", "putnamassociates"],
-    "Alcimed": ["alcimed"],
-    # GPU, HPC and simulation software
-    "NVIDIA": ["nvidia"],
-    "AMD": ["amd"],
-    "Intel": ["intel"],
-    "Synopsys": ["synopsys"],
-    "Cadence": ["cadence", "cadencedesign"],
-    "MathWorks": ["mathworks"],
-    # AI labs and AI companies
-    "Google": ["google"],
-    "Google DeepMind": ["deepmind", "googledeepmind"],
-    "Anthropic": ["anthropic"],
-    "OpenAI": ["openai"],
-    "Microsoft": ["microsoft"],
-    "IBM Research": ["ibm"],
-    "Aleph Alpha": ["alephalpha", "aleph-alpha"],
-    "DeepL": ["deepl"],
-    "Black Forest Labs": ["blackforestlabs", "bfl", "black-forest-labs"],
-    "Helsing": ["helsing"],
-    # Tech with research teams in Munich
-    "Apple": ["apple"],
-    "Celonis": ["celonis"],
-    "Siemens": ["siemens"],
-    "Infineon": ["infineon"],
-    "Rohde & Schwarz": ["rohdeschwarz", "rohde-schwarz"],
-    "Quantinuum": ["quantinuum"],
-}
+
+def candidate_slugs(company: str) -> list[str]:
+    """Return likely board names for a company, for example "Black Forest Labs"."""
+    name, _, extra = company.partition(":")
+    words = [
+        word
+        for word in re.findall(r"[a-z0-9]+", name.lower())
+        if word not in LEGAL_SUFFIXES
+    ]
+    joined = "".join(words)
+    hyphenated = "-".join(words)
+    slugs = [slug.strip() for slug in extra.split(",") if slug.strip()]
+    slugs += [joined, hyphenated, f"{hyphenated}-gmbh", f"{joined}gmbh"]
+    return list(dict.fromkeys(slug for slug in slugs if slug))
 
 
 def fetch(url: str) -> requests.Response | None:
@@ -139,6 +89,7 @@ def probe_smartrecruiters(slug: str) -> int | None:
     response = fetch(f"https://api.smartrecruiters.com/v1/companies/{slug}/postings")
     if response is None or response.status_code != 200:
         return None
+    # SmartRecruiters answers for any name, so only boards with jobs count.
     total_found = response.json().get("totalFound", 0)
     return total_found if total_found > 0 else None
 
@@ -148,7 +99,8 @@ def probe_workable(slug: str) -> int | None:
     if response is None or response.status_code != 200:
         return None
     data = response.json()
-    if not isinstance(data, dict) or "jobs" not in data:
+    # Workable answers for any name, so only boards with jobs count.
+    if not isinstance(data, dict) or not data.get("jobs"):
         return None
     return len(data["jobs"])
 
@@ -158,52 +110,91 @@ def probe_recruitee(slug: str) -> int | None:
     if response is None or response.status_code != 200:
         return None
     data = response.json()
-    if not isinstance(data, dict) or "offers" not in data:
+    # Old Recruitee accounts stay reachable, so only boards with jobs count.
+    if not isinstance(data, dict) or not data.get("offers"):
         return None
     return len(data["offers"])
 
 
+# Keys are the ats names used in career_boards.toml.
 ATS_PROBES = {
-    "Greenhouse": probe_greenhouse,
-    "Lever": probe_lever,
-    "Ashby": probe_ashby,
-    "Personio": probe_personio,
-    "SmartRecruiters": probe_smartrecruiters,
-    "Workable": probe_workable,
-    "Recruitee": probe_recruitee,
+    "greenhouse": probe_greenhouse,
+    "lever": probe_lever,
+    "ashby": probe_ashby,
+    "personio": probe_personio,
+    "smartrecruiters": probe_smartrecruiters,
+    "workable": probe_workable,
+    "recruitee": probe_recruitee,
 }
+SUPPORTED_BY_CAREERS = {"greenhouse", "lever", "ashby", "personio", "smartrecruiters"}
 
 
-def probe_company(slugs: list[str]) -> list[str]:
-    """Return a description of every ATS board found for the given slugs."""
+def probe_company(company: str) -> list[tuple[str, str, int]]:
+    """Return (ats, slug, job count) for every board found for one company."""
     hits = []
     for ats_name, probe in ATS_PROBES.items():
-        for slug in slugs:
+        for slug in candidate_slugs(company):
             try:
                 job_count = probe(slug)
             except ValueError:
                 # The board answered, but not with the expected JSON.
                 job_count = None
             if job_count is not None:
-                hits.append(f"{ats_name} '{slug}' ({job_count} jobs)")
+                hits.append((ats_name, slug, job_count))
     return hits
 
 
-def main() -> None:
-    companies = list(TARGET_COMPANIES)
-    with ThreadPoolExecutor(max_workers=PARALLEL_COMPANIES) as executor:
-        all_hits = list(executor.map(probe_company, TARGET_COMPANIES.values()))
+def toml_entry(company: str, ats_name: str, slug: str) -> str:
+    return (
+        "[[boards]]\n"
+        f'company = "{company}"\n'
+        f'ats = "{ats_name}"\n'
+        f'slug = "{slug}"\n'
+        'category = "science"\n'
+    )
 
+
+def read_companies(arguments: argparse.Namespace) -> list[str]:
+    companies = list(arguments.companies)
+    if arguments.file:
+        with open(arguments.file, encoding="utf-8") as company_file:
+            for line in company_file:
+                line = line.split("#")[0].strip()
+                if line:
+                    companies.append(line)
+    return companies
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("companies", nargs="*", help="company names to probe")
+    parser.add_argument("--file", help="text file with one company per line")
+    companies = read_companies(parser.parse_args())
+    if not companies:
+        parser.error("give at least one company name or --file")
+
+    with ThreadPoolExecutor(max_workers=PARALLEL_COMPANIES) as executor:
+        all_hits = list(executor.map(probe_company, companies))
+
+    entries = []
     companies_without_hit = []
     for company, hits in zip(companies, all_hits, strict=True):
-        if hits:
-            print(f"{company}: " + ", ".join(hits))
+        name = company.partition(":")[0].strip()
+        if not hits:
+            companies_without_hit.append(name)
+            continue
+        print(f"{name}: " + ", ".join(f"{a} '{s}' ({n} jobs)" for a, s, n in hits))
+        ats_name, slug, _ = max(hits, key=lambda hit: hit[2])
+        if ats_name in SUPPORTED_BY_CAREERS:
+            entries.append(toml_entry(name, ats_name, slug))
         else:
-            companies_without_hit.append(company)
+            print(f"   ({ats_name} is not supported by careers.py yet)")
 
-    print("\nNo hit:")
-    for company in companies_without_hit:
-        print(f"  {company}")
+    if companies_without_hit:
+        print("\nNo hit: " + ", ".join(companies_without_hit))
+    if entries:
+        print("\nEntries for career_boards.toml (check the category):\n")
+        print("\n".join(entries))
 
 
 if __name__ == "__main__":

@@ -8,8 +8,9 @@
 #           for example boards.greenhouse.io/<slug> or <slug>.jobs.personio.de
 # category  one of the search tracks in pipeline.py: science, consulting
 #
-# To find out which system and slug a company uses, add it to
-# probe_ats.py and run: uv run probe_ats.py
+# To find out which system and slug a company uses, run for example
+#   uv run probe_ats.py "Black Forest Labs" Helsing
+# and copy the printed entries into this file.
 
 [[boards]]
 company = "Anthropic"
