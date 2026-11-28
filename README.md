@@ -7,8 +7,10 @@ It remembers every posting it has already seen, so you only ever get new ones.
 ## What you get
 
 - A **Notion board** with every job found, its score, status, location, salary and a short reason. You can mark jobs as applied, add notes and add jobs you found yourself.
-- A **daily email** with new jobs that score 6 out of 10 or higher, with a link to the board.
-- Two separate tracks, for example "science" and "consulting", so different kinds of jobs do not get mixed up.
+- A **daily email** with new jobs that score 6 out of 10 or higher (you can change the threshold), with a link to the board.
+- As many **tracks** as you like, for example "data" and "product", each with its own search phrases, so different kinds of jobs do not get mixed up.
+
+What to search for (tracks, search phrases, countries, score thresholds) is set in one file, `search_config.toml`, in your private data repository. You never need to change the code.
 
 ## How it works
 
@@ -16,14 +18,14 @@ Every run goes through the same fixed steps.
 
 1. **Sync with Notion.** Status changes and jobs you added by hand are taken over from the board. Duplicate rows are moved to the Notion trash. Duplicates are also found when the company name is written slightly differently or the title is translated. An AI model compares such titles, and its answers are cached.
 2. **Collect.** Jobs come from three sources.
-   - A list of search phrases is sent to the [Exa](https://exa.ai) search engine. Only pages from the last 60 days are returned.
+   - The search phrases of each track in `search_config.toml` are sent to the [Exa](https://exa.ai) search engine. Only pages from the last 60 days are returned.
    - Company career pages listed in `career_boards.toml` are read directly through the open job APIs of Greenhouse, Lever, Ashby, Personio and SmartRecruiters. Companies without such an API (for example on Workday) are searched with Exa on their own career domains, each one every three days to save credits.
    - LinkedIn job alerts are read from your Gmail inbox (optional). For each job, Exa looks for the original posting on the employer's site. If none is found, the LinkedIn link is kept.
 3. **Skip what is already known.** Every link is checked against the database first. Known pages are skipped before any AI model is asked, so they cost nothing. Internships, student jobs, apprenticeships, theses and events are removed by their title at this point too.
 4. **Read.** An AI model reads each new page and returns the job title, company, location, country and salary, and whether the page is a single job posting at all.
-5. **Filter.** Simple Python rules remove pages that are not job postings, are outside Germany, Austria or Switzerland, or are copies of a job that is already known (same company and title under a different link). A job with offices in several countries is kept if at least one of them is in Germany, Austria or Switzerland.
+5. **Filter.** Simple Python rules remove pages that are not job postings, are outside the countries you accept in `search_config.toml`, or are copies of a job that is already known (same company and title under a different link). A job with offices in several countries is kept if at least one of them is in an accepted country.
 6. **Rate.** An AI model compares the job with your profile and gives a score from 1 to 10 with a short reason.
-7. **Save and notify.** Every page is saved with its status. New jobs are added to the Notion board, and those with a score of 6 or higher are sent to you by email.
+7. **Save and notify.** Every page is saved with its status. New jobs are added to the Notion board, and those at or above your notify score (default 6) are sent to you by email.
 
 ## From agent to workflow
 
@@ -88,11 +90,12 @@ Create one key in each service. The setup script asks for them in the next step.
 ./setup.sh
 ```
 
-The script does everything else. It asks for your keys (nothing is shown while you paste, that is normal), opens your profile in an editor, sets up the Notion board, creates a private repository for the job database, stores all keys as encrypted GitHub secrets and starts the first run.
+The script does everything else. It asks for your keys (nothing is shown while you paste, that is normal), opens your profile in an editor, creates a private repository for the job database, opens your search settings in an editor, sets up the Notion board, stores all keys as encrypted GitHub secrets and starts the first run.
 
-Two things it asks you to do by hand.
+Three things it asks you to do by hand.
 
 - **Your profile.** Replace the example text with your background, strengths, honest gaps, interests and preferences in plain English. The more concrete, the better the ratings. Preferences such as "academic jobs only at top institutions" or "no internships" are followed closely.
+- **Your search settings.** The file `search_config.toml` is copied from `search_config.example.toml` into your private data repository. Replace the example tracks with the kinds of jobs you are looking for, each with a few search phrases, and set the countries you accept. The comments in the file explain every setting. The script checks the file and opens it again if something is wrong.
 - **The Notion page.** Create an empty page called `Job Search`, open its `...` menu, choose **Connections** and add `job-agent`. The board is created on that page.
 
 When the script is done, check the first run.
@@ -116,10 +119,10 @@ cp career_boards.example.toml ../job-agent-data/career_boards.toml
 To find out which applicant system a company uses, run for example
 
 ```bash
-uv run probe_ats.py "Black Forest Labs" Helsing
+uv run probe_ats.py "Black Forest Labs" Helsing --track data
 ```
 
-and copy the printed entries into the file. For companies without an open job API, use `ats = "exa"` with the company's own career domains. Prefer a company-specific host such as `bayer.wd103.myworkdayjobs.com` over the shared `myworkdayjobs.com`, which returns jobs of many other companies. Commit and push the file in `job-agent-data`.
+and copy the printed entries into the file. The `category` of every entry must be the name of one of your tracks. Without `--track`, the first track of your search settings is used. For companies without an open job API, use `ats = "exa"` with the company's own career domains. Prefer a company-specific host such as `bayer.wd103.myworkdayjobs.com` over the shared `myworkdayjobs.com`, which returns jobs of many other companies. Commit and push the file in `job-agent-data`.
 
 ### Step 5. Add LinkedIn job alerts (optional)
 
@@ -149,7 +152,7 @@ Check the connection with `uv run --env-file .env linkedin_alerts.py`. It lists 
 
 Open the link in the email or your Notion page `Job Search`.
 
-- **Good matches** shows open jobs with a score of 6 or higher, best first.
+- **Good matches** shows open jobs at or above your notify score (default 6), best first.
 - **All jobs** shows everything that was found.
 
 Set the **Status** to `Applied`, `Watch`, `Not interested` or `Closed` and write anything you like into **Notes**. The next run takes your changes over. Jobs marked `Not interested` or `Closed` disappear from Good matches.
@@ -172,27 +175,31 @@ With Notion connected, always change statuses in Notion, because the board wins 
 
 ## Customization
 
-All settings are at the top of `pipeline.py`.
+What the agent searches for is set in `search_config.toml` in your private data repository. See `search_config.example.toml` for all settings with comments.
 
 | Setting | Meaning |
 |---------|---------|
-| `QUERIES` | The search phrases, grouped into tracks. Phrase them like a description of the page you want, e.g. "Job posting, we are hiring a Data Scientist in Berlin, apply now". |
-| `DACH_COUNTRIES` | Which countries are accepted. |
-| `MIN_SCORE_TO_NOTIFY` | Minimum score for the email (default 6). |
-| `MIN_SCORE_TO_SHOW` | Minimum score in the terminal report (default 5). |
-| `EXCLUDED_TITLE_PATTERN` | Titles that are skipped before any AI model is asked, such as internships. |
-| `LINKEDIN_CATEGORY` | Track for jobs from LinkedIn alerts (default `consulting`, can also be set as an environment variable). |
+| `[[tracks]]` | One entry per kind of job. Each has a `name`, a Notion `color`, a `roles` text for the Exa search on company career pages and a list of `queries`. Phrase the queries like a description of the page you want, e.g. "Job posting: we are hiring a Data Scientist in Berlin, apply now". |
+| `countries` | Accepted countries as two letter codes, e.g. `["DE", "AT", "CH"]`. |
+| `region` | The same area in words, added to searches the agent builds itself. |
+| `location_keywords` | Country and city names used to filter career board postings that give their location only as text. |
+| `[scores]` | `show` for the terminal report (default 5), `notify` for the email and the Good matches view (default 6), `remind` for the daily reminder of open top picks (default 7). |
+| `[linkedin]` | `track` under which jobs from LinkedIn alerts are filed. |
 
-The look of the Notion board (column order, colors, views) is defined in `notion_views.py`. After a change, apply it with `uv run --env-file .env notion_views.py`.
+Check the file with `uv run search_config.py`, then commit and push it in `job-agent-data` so that the daily run uses it.
+
+When you add a track or change a color or the notify score, update the Notion board with `uv run --env-file .env notion_views.py`. Renaming or removing a track can leave the Track field of older jobs empty, so add new tracks rather than renaming old ones.
+
+Titles that are skipped before any AI model is asked, such as internships, are set in `EXCLUDED_TITLE_PATTERN` in `pipeline.py`. The look of the Notion board (column order, status colors, views) is defined in `notion_views.py`.
 
 The schedule is in `.github/workflows/daily.yml` in the lines with `cron`. The time is in UTC.
 
-If you change your profile, update the secret as well, and rate the stored jobs of a track again so that the board reflects the new profile.
+If you change your profile, update the secret as well, and rate the stored jobs of a track again so that the board reflects the new profile. Replace `data` with the name of your track.
 
 ```bash
 gh secret set CANDIDATE_PROFILE < candidate_profile.md
-uv run --env-file .env rescore.py --category consulting --dry-run
-uv run --env-file .env rescore.py --category consulting
+uv run --env-file .env rescore.py --category data --dry-run
+uv run --env-file .env rescore.py --category data
 ```
 
 The dry run only lists the jobs that would be rated. `rescore.py` updates both the database and the Notion board. Afterwards push the database in `job-agent-data`.
@@ -202,12 +209,14 @@ The dry run only lists the jobs that would be rated. `rescore.py` updates both t
 | Problem | Solution |
 |---------|----------|
 | `403 Forbidden` when sending email | `NOTIFY_EMAIL` must be exactly the address you signed up with at Resend, in lower case. |
-| No email arrives | There may simply be no new jobs with score 6 or higher. Also check the spam folder. Run `gh run list --event schedule` to see whether the scheduled runs took place. |
+| No email arrives | There may simply be no new jobs at or above your notify score. Also check the spam folder. Run `gh run list --event schedule` to see whether the scheduled runs took place. |
 | The setup cannot find the Notion page | The page must be called exactly `Job Search` and the `job-agent` connection must be added under **Connections**. |
 | The workflow fails at "Check out data repository" | The deploy key is missing. Run `./setup.sh` again, it keeps your existing settings. |
 | `git pull` in `job-agent-data` reports a conflict | Run `git checkout --theirs jobs.db`, then redo your status changes and push. |
 | "App passwords" says the setting is not available | 2-Step Verification is not turned on for the Google account yet. |
 | `ModuleNotFoundError` | Run `uv sync` in the folder `job-agent`. |
+| `No search settings at ...` | Copy `search_config.example.toml` to `../job-agent-data/search_config.toml`, edit it, then commit and push it in `job-agent-data`. |
+| `Unknown category ... in career_boards.toml` | The `category` of that board must be the name of one of the tracks in `search_config.toml`. |
 
 ## Costs
 
@@ -215,7 +224,7 @@ A typical run processes a few dozen new pages. With Claude Haiku this costs well
 
 ## Privacy
 
-Your profile, the job database, your email address, your career board list and all API keys and passwords are personal. They are excluded from the public repository via `.gitignore`. In the automatic run they are provided as encrypted GitHub secrets, and the database and the career board list live in a separate private repository. The Notion board is a private page in your own workspace, and the connection can only see the page you shared with it. The Gmail inbox is opened read-only, and only alerts from LinkedIn are read. Links from the alert emails are stored without their personal login token. The output of the pipeline is not written to the public workflow logs.
+Your profile, your search settings, the job database, your email address, your career board list and all API keys and passwords are personal. They are excluded from the public repository via `.gitignore`. In the automatic run they are provided as encrypted GitHub secrets, and the database, the search settings and the career board list live in a separate private repository. The Notion board is a private page in your own workspace, and the connection can only see the page you shared with it. The Gmail inbox is opened read-only, and only alerts from LinkedIn are read. Links from the alert emails are stored without their personal login token. The output of the pipeline is not written to the public workflow logs.
 
 ## Project structure
 
@@ -223,6 +232,8 @@ Your profile, the job database, your email address, your career board list and a
 |------|---------|
 | `setup.sh` | One-time setup |
 | `pipeline.py` | Runs the full pipeline, prints the report and sends the email |
+| `search_config.py` | Reads and checks the search settings (`uv run search_config.py` shows them) |
+| `search_config.example.toml` | Example search settings with comments |
 | `search.py` | Search via the Exa API |
 | `careers.py` | Reads jobs from company career pages and searches companies without an open API with Exa |
 | `career_boards.example.toml` | Example list of companies for `careers.py` |

@@ -66,18 +66,7 @@ if [ ! -f candidate_profile.md ]; then
     "${EDITOR:-nano}" candidate_profile.md
 fi
 
-# 4. Notion
-if grep -q '^NOTION_TOKEN=' .env; then
-    if ! grep -q '^NOTION_DATA_SOURCE_ID=' .env; then
-        say "Notion"
-        echo "In Notion, create an empty page called 'Job Search'."
-        echo "On that page open the ... menu, choose Connections and add your job-agent connection."
-        read -rp "Press Enter when that is done."
-    fi
-    uv run --env-file .env setup_notion.py
-fi
-
-# 5. Private data repository
+# 4. Private data repository
 say "Private data repository"
 if ! gh repo view "$DATA_REPO" >/dev/null 2>&1; then
     gh repo create "$DATA_REPO" --private --description "Private job database for job-agent"
@@ -88,13 +77,41 @@ fi
 git -C "$DATA_DIR" config user.name "$OWNER"
 git -C "$DATA_DIR" config user.email "$NOREPLY_EMAIL"
 JOB_DB_PATH="$DATA_DIR/jobs.db" uv run python -c "from job_store import init_db; init_db()"
-git -C "$DATA_DIR" add jobs.db
+
+# 5. Search settings, kept in the private data repository
+SEARCH_CONFIG="$DATA_DIR/search_config.toml"
+if [ ! -f "$SEARCH_CONFIG" ]; then
+    say "Creating your search settings"
+    cp search_config.example.toml "$SEARCH_CONFIG"
+    echo "The search settings open in an editor now. Set up your tracks with their"
+    echo "search texts, the countries you accept and the score thresholds, save and close."
+    read -rp "Press Enter to open the editor."
+    "${EDITOR:-nano}" "$SEARCH_CONFIG"
+fi
+until SEARCH_CONFIG_PATH="$SEARCH_CONFIG" uv run search_config.py >/dev/null; do
+    echo "The search settings above have a problem. Fix it in the editor, save and close."
+    read -rp "Press Enter to open the editor."
+    "${EDITOR:-nano}" "$SEARCH_CONFIG"
+done
+
+git -C "$DATA_DIR" add jobs.db search_config.toml
 if ! git -C "$DATA_DIR" diff --cached --quiet; then
-    git -C "$DATA_DIR" commit -m "Initial job database"
+    git -C "$DATA_DIR" commit -m "Initial job database and search settings"
     git -C "$DATA_DIR" push -u origin HEAD:main
 fi
 
-# 6. Deploy key so GitHub Actions can save the database
+# 6. Notion
+if grep -q '^NOTION_TOKEN=' .env; then
+    if ! grep -q '^NOTION_DATA_SOURCE_ID=' .env; then
+        say "Notion"
+        echo "In Notion, create an empty page called 'Job Search'."
+        echo "On that page open the ... menu, choose Connections and add your job-agent connection."
+        read -rp "Press Enter when that is done."
+    fi
+    uv run --env-file .env setup_notion.py
+fi
+
+# 7. Deploy key so GitHub Actions can save the database
 say "Deploy key"
 KEY_DIR=$(mktemp -d)
 ssh-keygen -t ed25519 -N "" -C "job-agent-actions" -f "$KEY_DIR/key" -q
@@ -102,12 +119,12 @@ gh repo deploy-key add "$KEY_DIR/key.pub" --repo "$DATA_REPO" --allow-write --ti
 gh secret set DATA_REPO_DEPLOY_KEY --repo "$REPO" < "$KEY_DIR/key"
 rm -rf "$KEY_DIR"
 
-# 7. Secrets for the daily run
+# 8. Secrets for the daily run
 say "GitHub secrets"
 gh secret set -f .env --repo "$REPO"
 gh secret set CANDIDATE_PROFILE --repo "$REPO" < candidate_profile.md
 
-# 8. Start
+# 9. Start
 say "Starting a first run on GitHub"
 gh workflow enable daily.yml --repo "$REPO" >/dev/null 2>&1 || true
 gh workflow run daily.yml --repo "$REPO"
