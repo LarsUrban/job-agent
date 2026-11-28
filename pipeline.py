@@ -78,8 +78,7 @@ def process_job(job, category):
     if not details.get("is_job_posting"):
         status = "not_a_job"
     elif details.get("country") not in load_search_config().countries:
-        # The status keeps its old name so that existing databases stay valid.
-        status = "outside_dach"
+        status = "wrong_country"
     elif is_known(job["url"], title, company):
         status = "duplicate"
     else:

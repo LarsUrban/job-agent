@@ -19,6 +19,12 @@ EXTRA_COLUMNS = {
     "fit_reason": "TEXT",
 }
 
+# Old status names and their current names. Databases created before a
+# rename are updated once when init_db runs.
+RENAMED_STATUSES = {
+    "outside_dach": "wrong_country",
+}
+
 
 def init_db():
     with sqlite3.connect(DB_PATH) as connection:
@@ -42,6 +48,11 @@ def init_db():
                 connection.execute(
                     f"ALTER TABLE jobs ADD COLUMN {column} {column_type}"
                 )
+        for old_status, new_status in RENAMED_STATUSES.items():
+            connection.execute(
+                "UPDATE jobs SET status = ? WHERE status = ?",
+                (new_status, old_status),
+            )
 
 
 def company_words(company):
