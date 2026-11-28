@@ -7,10 +7,12 @@ SmartRecruiters, Workable and Recruitee. Every hit is printed together with a
 ready-made entry for career_boards.toml.
 
 Extra slugs can be given after a colon, for example "Kipu Quantum: kipu".
+The printed entries get the first track from the search settings
+(search_config.toml) as category, or the track given with --track.
 
 Usage:
     uv run probe_ats.py "Black Forest Labs" Helsing
-    uv run probe_ats.py --file companies.txt
+    uv run probe_ats.py --file companies.txt --track consulting
 """
 
 import argparse
@@ -18,6 +20,8 @@ import re
 from concurrent.futures import ThreadPoolExecutor
 
 import requests
+
+from search_config import load_search_config
 
 TIMEOUT_SECONDS = 10
 PARALLEL_COMPANIES = 4
@@ -144,13 +148,13 @@ def probe_company(company: str) -> list[tuple[str, str, int]]:
     return hits
 
 
-def toml_entry(company: str, ats_name: str, slug: str) -> str:
+def toml_entry(company: str, ats_name: str, slug: str, track: str) -> str:
     return (
         "[[boards]]\n"
         f'company = "{company}"\n'
         f'ats = "{ats_name}"\n'
         f'slug = "{slug}"\n'
-        'category = "science"\n'
+        f'category = "{track}"\n'
     )
 
 
@@ -169,9 +173,19 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("companies", nargs="*", help="company names to probe")
     parser.add_argument("--file", help="text file with one company per line")
-    companies = read_companies(parser.parse_args())
+    parser.add_argument(
+        "--track",
+        help="track for the printed entries, by default the first track "
+        "in the search settings",
+    )
+    arguments = parser.parse_args()
+    companies = read_companies(arguments)
     if not companies:
         parser.error("give at least one company name or --file")
+    config = load_search_config()
+    track = arguments.track or config.track_names[0]
+    if track not in config.track_names:
+        parser.error(f"unknown track '{track}', known are {', '.join(config.track_names)}")
 
     with ThreadPoolExecutor(max_workers=PARALLEL_COMPANIES) as executor:
         all_hits = list(executor.map(probe_company, companies))
@@ -186,7 +200,7 @@ def main() -> None:
         print(f"{name}: " + ", ".join(f"{a} '{s}' ({n} jobs)" for a, s, n in hits))
         ats_name, slug, _ = max(hits, key=lambda hit: hit[2])
         if ats_name in SUPPORTED_BY_CAREERS:
-            entries.append(toml_entry(name, ats_name, slug))
+            entries.append(toml_entry(name, ats_name, slug, track))
         else:
             print(f"   ({ats_name} is not supported by careers.py yet)")
 

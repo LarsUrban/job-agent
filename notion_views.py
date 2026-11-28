@@ -1,20 +1,11 @@
 import os
 
-from notion_store import notion_request
+from notion_store import notion_request, track_options
+from search_config import load_search_config
 
 GOOD_MATCHES_VIEW = "Good matches"
 ALL_JOBS_VIEW = "All jobs"
 DEFAULT_VIEW = "Default view"
-MIN_GOOD_SCORE = 6
-
-# Formula that shows the score in green getting stronger from 6 upwards, below 6 gray
-FIT_FORMULA = (
-    'if(empty(prop("Score")), "", '
-    'if(prop("Score") >= 8, style(format(prop("Score")), "b", "green", "green_background"), '
-    'if(prop("Score") >= 7, style(format(prop("Score")), "b", "green"), '
-    'if(prop("Score") >= 6, style(format(prop("Score")), "green"), '
-    'style(format(prop("Score")), "gray")))))'
-)
 
 # Column name, visible, width in pixels, left to right
 COLUMNS = [
@@ -41,22 +32,36 @@ STATUS_COLORS = {
     "Closed": "red",
 }
 
-TRACK_COLORS = {
-    "science": "purple",
-    "consulting": "orange",
-}
-
 SORT_BY_SCORE = [{"property": "Score", "direction": "descending"}]
 
-GOOD_MATCHES_FILTER = {
-    "and": [
-        {"property": "Score", "number": {"greater_than_or_equal_to": MIN_GOOD_SCORE}},
-        {
-            "property": "Status",
-            "select": {"does_not_equal": ["Not interested", "Closed"]},
-        },
-    ]
-}
+
+def fit_formula(min_good_score):
+    """Formula that shows the score in green, getting stronger from the
+    notify score of the search settings upwards, and lower scores in gray."""
+    return (
+        'if(empty(prop("Score")), "", '
+        f'if(prop("Score") >= {min_good_score + 2}, '
+        'style(format(prop("Score")), "b", "green", "green_background"), '
+        f'if(prop("Score") >= {min_good_score + 1}, '
+        'style(format(prop("Score")), "b", "green"), '
+        f'if(prop("Score") >= {min_good_score}, style(format(prop("Score")), "green"), '
+        'style(format(prop("Score")), "gray")))))'
+    )
+
+
+def good_matches_filter(min_good_score):
+    return {
+        "and": [
+            {
+                "property": "Score",
+                "number": {"greater_than_or_equal_to": min_good_score},
+            },
+            {
+                "property": "Status",
+                "select": {"does_not_equal": ["Not interested", "Closed"]},
+            },
+        ]
+    }
 
 
 def table_configuration():
@@ -76,6 +81,7 @@ def select_options(colors):
 
 def set_properties():
     data_source_id = os.environ["NOTION_DATA_SOURCE_ID"]
+    min_good_score = load_search_config().min_score_to_notify
     try:
         notion_request(
             "PATCH",
@@ -83,8 +89,8 @@ def set_properties():
             {
                 "properties": {
                     "Status": {"select": {"options": select_options(STATUS_COLORS)}},
-                    "Track": {"select": {"options": select_options(TRACK_COLORS)}},
-                    "Fit": {"formula": {"expression": FIT_FORMULA}},
+                    "Track": {"select": {"options": track_options()}},
+                    "Fit": {"formula": {"expression": fit_formula(min_good_score)}},
                 }
             },
         )
@@ -111,10 +117,11 @@ def set_up_views():
     data_source_id = os.environ["NOTION_DATA_SOURCE_ID"]
     database_id = get_database_id(data_source_id)
     views = get_views_by_name(database_id)
+    min_good_score = load_search_config().min_score_to_notify
 
     good_matches_settings = {
         "name": GOOD_MATCHES_VIEW,
-        "filter": GOOD_MATCHES_FILTER,
+        "filter": good_matches_filter(min_good_score),
         "sorts": SORT_BY_SCORE,
         "configuration": table_configuration(),
     }

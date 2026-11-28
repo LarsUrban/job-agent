@@ -42,6 +42,7 @@ jobs:
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
           JOB_DB_PATH: data/jobs.db
           CAREER_BOARDS_PATH: data/career_boards.toml
+          SEARCH_CONFIG_PATH: data/search_config.toml
         run: uv run pipeline.py > /dev/null
 
       - name: Save database

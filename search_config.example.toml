@@ -1,0 +1,73 @@
+# Search settings for the job agent.
+# Copy this file to ../job-agent-data/search_config.toml and edit it there.
+# A different path can be set with the environment variable SEARCH_CONFIG_PATH.
+#
+# Each track is one kind of job you are looking for. Jobs are filed under a
+# track, the Notion board gets one Track option per entry, and the entries in
+# career_boards.toml refer to a track by its name.
+
+# Countries in which jobs are accepted, as two letter ISO codes.
+countries = ["DE", "AT", "CH"]
+
+# The same area in words. It is added to searches the agent builds itself,
+# for example on company career sites without an open job API. Leave it
+# empty ("") to search without a location.
+region = "Germany, Austria or Switzerland"
+
+# Words that mark a location as inside the accepted countries. They are used
+# for career board postings that give the location only as free text, so list
+# country names and the cities you care about, in lower case. If the list is
+# empty, such postings are not filtered by location.
+location_keywords = [
+    "germany",
+    "deutschland",
+    "austria",
+    "österreich",
+    "switzerland",
+    "schweiz",
+    "berlin",
+    "munich",
+    "münchen",
+    "hamburg",
+    "vienna",
+    "wien",
+    "zurich",
+    "zürich",
+]
+
+[scores]
+# Jobs with at least this fit score are printed in the run summary.
+show = 5
+# New jobs with at least this score are sent by email and count as good
+# matches in the Notion board.
+notify = 6
+# The first email of each day also lists open jobs with at least this score
+# that are still marked New or Watch, as a reminder to apply.
+remind = 7
+
+[linkedin]
+# Track under which jobs from LinkedIn job alert emails are filed.
+track = "product"
+
+[[tracks]]
+name = "data"
+# Color of the Track option in Notion: default, gray, brown, orange, yellow,
+# green, blue, purple, pink or red.
+color = "blue"
+# Who the Exa search on company career pages should look for.
+roles = "data scientists or machine learning engineers"
+# Search texts for the daily Exa job search.
+queries = [
+    "Job posting: Senior Data Scientist in Berlin, apply now",
+    "Job posting: Machine Learning Engineer for recommendation systems in Germany",
+    "Job posting: Data Scientist for forecasting and pricing in Austria or Switzerland",
+]
+
+[[tracks]]
+name = "product"
+color = "orange"
+roles = "product managers"
+queries = [
+    "Job posting: Product Manager for a data platform in Munich, apply now",
+    "Job posting: Technical Product Manager for machine learning products in Germany",
+]

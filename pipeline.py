@@ -12,35 +12,15 @@ from linkedin_alerts import fetch_alert_jobs, find_original
 from notify import send_email
 from score import score_job
 from search import search_jobs
+from search_config import load_search_config
 from notion_store import add_job_page, fetch_all_pages
 from notion_sync import read_page, sync_from_notion
 
-QUERIES = {
-    "science": [
-        "Job posting: we are hiring a Computational Chemist in Germany, apply now",
-        "Job posting: Simulation Scientist position in Munich, apply now",
-        "Job posting: Quantum Chemistry Scientist or Electronic Structure Scientist in Switzerland or Germany",
-        "Job posting: Scientific Software Engineer HPC C++ numerical simulation in Germany",
-        "Job posting: Machine Learning Scientist for chemistry or materials in Germany, Austria or Switzerland",
-    ],
-    "consulting": [
-        "Job posting: Consultant or Associate for PhD graduates at a strategy consulting firm in Germany",
-        "Job posting: management consulting entry for PhDs and scientists in Munich, Zurich or Vienna",
-    ],
-}
-
-DACH_COUNTRIES = {"DE", "AT", "CH"}
 SECONDS_BETWEEN_MODEL_CALLS = 1
-MIN_SCORE_TO_SHOW = 5
-MIN_SCORE_TO_NOTIFY = 6
-# The first email of each day also lists open jobs with at least this score
-# that are still marked New or Watch, as a reminder to apply.
-MIN_SCORE_TO_REMIND = 7
+# The first email of each day also lists open jobs with at least the remind
+# score from the search settings that are still marked New or Watch.
 REMIND_STATUSES = {"new", "watch"}
 
-# Category under which jobs from LinkedIn job alerts are filed. The alerts
-# are set up for consulting roles, so this is the default.
-LINKEDIN_CATEGORY = os.environ.get("LINKEDIN_CATEGORY", "consulting")
 # Status of the bookkeeping row that marks a LinkedIn job as already handled,
 # so that Exa is not asked again for it in later runs.
 LINKEDIN_SEEN_STATUS = "linkedin_seen"
@@ -97,7 +77,8 @@ def process_job(job, category):
 
     if not details.get("is_job_posting"):
         status = "not_a_job"
-    elif details.get("country") not in DACH_COUNTRIES:
+    elif details.get("country") not in load_search_config().countries:
+        # The status keeps its old name so that existing databases stay valid.
         status = "outside_dach"
     elif is_known(job["url"], title, company):
         status = "duplicate"
@@ -157,6 +138,7 @@ def process_job(job, category):
 
 
 def process_linkedin_alerts():
+    linkedin_track = load_search_config().linkedin_track
     new_jobs = []
     for alert_job in fetch_alert_jobs():
         if is_known(alert_job.url, alert_job.title, alert_job.company):
@@ -172,7 +154,7 @@ def process_linkedin_alerts():
             print(
                 f"   linkedin {job['source']:<10} {alert_job.title[:50]} | {alert_job.company}"
             )
-        result = process_job(job, LINKEDIN_CATEGORY)
+        result = process_job(job, linkedin_track)
         if result:
             new_jobs.append(result)
         add_job(
@@ -181,22 +163,23 @@ def process_linkedin_alerts():
             alert_job.company,
             status=LINKEDIN_SEEN_STATUS,
             location=alert_job.location,
-            category=LINKEDIN_CATEGORY,
+            category=linkedin_track,
         )
     return new_jobs
 
 
 def print_report(new_jobs):
-    for category in QUERIES:
+    config = load_search_config()
+    for category in config.track_names:
         jobs = [job for job in new_jobs if job["category"] == category]
         shown = sorted(
-            [job for job in jobs if job["fit_score"] >= MIN_SCORE_TO_SHOW],
+            [job for job in jobs if job["fit_score"] >= config.min_score_to_show],
             key=lambda job: job["fit_score"],
             reverse=True,
         )
         hidden_count = len(jobs) - len(shown)
         print(
-            f"\n===== {category.upper()}: {len(shown)} jobs with score >= {MIN_SCORE_TO_SHOW} ({hidden_count} lower) ====="
+            f"\n===== {category.upper()}: {len(shown)} jobs with score >= {config.min_score_to_show} ({hidden_count} lower) ====="
         )
         for job in shown:
             print(f"\n{job['fit_score']}/10  {job['title']} | {job['company']}")
@@ -221,6 +204,7 @@ def job_html(job):
 
 
 def build_email_html(new_jobs, open_top_jobs=None):
+    config = load_search_config()
     parts = []
     notion_url = os.environ.get("NOTION_DATABASE_URL")
     if notion_url:
@@ -229,7 +213,7 @@ def build_email_html(new_jobs, open_top_jobs=None):
         )
     if not new_jobs:
         parts.append("<p>No new matching jobs in this run.</p>")
-    for category in QUERIES:
+    for category in config.track_names:
         category_jobs = sorted(
             [job for job in new_jobs if job["category"] == category],
             key=lambda job: job["fit_score"],
@@ -242,7 +226,7 @@ def build_email_html(new_jobs, open_top_jobs=None):
     if open_top_jobs:
         parts.append(
             f"<h2>Still open: top picks you have not applied to yet</h2>"
-            f"<p>Score {MIN_SCORE_TO_REMIND} or higher, status New or Watch in Notion. "
+            f"<p>Score {config.min_score_to_remind} or higher, status New or Watch in Notion. "
             "Set the status to Applied, Not interested or Closed to remove a job from this list.</p>"
         )
         parts.extend(job_html(job) for job in open_top_jobs)
@@ -251,6 +235,7 @@ def build_email_html(new_jobs, open_top_jobs=None):
 
 def fetch_open_top_jobs(exclude_urls):
     """Open jobs with a high score, taken from Notion if it is connected."""
+    min_score = load_search_config().min_score_to_remind
     if notion_enabled():
         rows = [read_page(page) for page in fetch_all_pages()]
     else:
@@ -261,7 +246,7 @@ def fetch_open_top_jobs(exclude_urls):
         row
         for row in rows
         if row.get("status") in REMIND_STATUSES
-        and (row.get("fit_score") or 0) >= MIN_SCORE_TO_REMIND
+        and (row.get("fit_score") or 0) >= min_score
         and row.get("url")
         and row["url"] not in exclude_urls
     ]
@@ -293,7 +278,8 @@ def notify(new_jobs):
     if not os.environ.get("RESEND_API_KEY") or not os.environ.get("NOTIFY_EMAIL"):
         print("\nNo email settings found, skipping notification.")
         return
-    good_jobs = [job for job in new_jobs if job["fit_score"] >= MIN_SCORE_TO_NOTIFY]
+    min_score = load_search_config().min_score_to_notify
+    good_jobs = [job for job in new_jobs if job["fit_score"] >= min_score]
     first_email_of_day = not reminder_sent_today()
     if not first_email_of_day and not good_jobs:
         print("\nNo new jobs above the notification threshold, no email sent.")
@@ -316,14 +302,15 @@ def notify(new_jobs):
 
 
 def main():
+    config = load_search_config()
     init_db()
     sync_from_notion()
     new_jobs = []
-    for category, queries in QUERIES.items():
-        for query in queries:
-            print(f"\n[{category}] Searching: {query}")
+    for track in config.tracks:
+        for query in track.queries:
+            print(f"\n[{track.name}] Searching: {query}")
             for job in search_jobs(query):
-                result = process_job(job, category)
+                result = process_job(job, track.name)
                 if result:
                     new_jobs.append(result)
     print("\n[career boards] Fetching jobs directly from company career pages")

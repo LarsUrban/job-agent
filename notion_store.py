@@ -2,12 +2,13 @@ import os
 
 import requests
 
+from search_config import load_search_config
+
 NOTION_VERSION = "2026-03-11"
 API_URL = "https://api.notion.com/v1"
 PARENT_PAGE_TITLE = "Job Search"
 
 STATUS_OPTIONS = ["New", "Applied", "Watch", "Not interested", "Closed"]
-TRACK_OPTIONS = ["science", "consulting"]
 
 STATUS_TO_NOTION = {
     "new": "New",
@@ -19,6 +20,14 @@ STATUS_TO_NOTION = {
 STATUS_FROM_NOTION = {value: key for key, value in STATUS_TO_NOTION.items()}
 
 MAX_TEXT_LENGTH = 2000
+
+
+def track_options():
+    """Select options for the Track property, one per track in the search settings."""
+    return [
+        {"name": track.name, "color": track.color}
+        for track in load_search_config().tracks
+    ]
 
 
 def notion_request(method, path, body=None):
@@ -72,11 +81,7 @@ def create_database():
                             "options": [{"name": name} for name in STATUS_OPTIONS]
                         }
                     },
-                    "Track": {
-                        "select": {
-                            "options": [{"name": name} for name in TRACK_OPTIONS]
-                        }
-                    },
+                    "Track": {"select": {"options": track_options()}},
                     "Location": {"rich_text": {}},
                     "Salary": {"rich_text": {}},
                     "Posted": {"date": {}},

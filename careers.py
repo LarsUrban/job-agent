@@ -3,8 +3,8 @@
 Supported applicant tracking systems (ATS) are Greenhouse, Lever, Ashby,
 Personio and SmartRecruiters. Every job is returned in the same format as
 search.search_jobs, so the pipeline can process both sources the same way.
-Postings with a known location outside Germany, Austria and Switzerland are
-dropped here already, to save model calls later.
+Postings with a known location outside the countries from the search settings
+(search_config.toml) are dropped here already, to save model calls later.
 
 For companies whose career site has no open API (for example Workday or SAP
 SuccessFactors), the board type "exa" searches their career domains with Exa
@@ -31,68 +31,33 @@ from markdownify import markdownify
 
 from job_store import is_known
 from search import search_new_jobs
+from search_config import load_search_config
 
 TIMEOUT_SECONDS = 30
 MAX_TEXT_CHARACTERS = 3000
 SMARTRECRUITERS_PAGE_SIZE = 100
 EXA_ROTATION_DAYS = int(os.environ.get("EXA_ROTATION_DAYS", "3"))
 EXA_DEFAULT_DOMAINS = ["myworkdayjobs.com", "successfactors.com", "successfactors.eu"]
-EXA_ROLES_BY_CATEGORY = {
-    "science": "scientists or software engineers",
-    "consulting": "consultants",
-}
-
 DEFAULT_BOARDS_PATH = (
     Path(__file__).resolve().parent.parent / "job-agent-data" / "career_boards.toml"
 )
 BOARDS_PATH = Path(os.environ.get("CAREER_BOARDS_PATH", str(DEFAULT_BOARDS_PATH)))
 
-DACH_COUNTRY_CODES = {"de", "at", "ch"}
-DACH_KEYWORDS = [
-    "germany",
-    "deutschland",
-    "austria",
-    "österreich",
-    "switzerland",
-    "schweiz",
-    "suisse",
-    "munich",
-    "münchen",
-    "garching",
-    "martinsried",
-    "berlin",
-    "hamburg",
-    "frankfurt",
-    "düsseldorf",
-    "cologne",
-    "köln",
-    "stuttgart",
-    "karlsruhe",
-    "heidelberg",
-    "mannheim",
-    "mainz",
-    "darmstadt",
-    "vienna",
-    "wien",
-    "zurich",
-    "zürich",
-    "basel",
-    "bern",
-    "geneva",
-    "genève",
-    "lausanne",
-    "visp",
-]
 
+def is_accepted_location(location_text, country_code=""):
+    """Return False only if the location is known and clearly not accepted.
 
-def is_dach_location(location_text, country_code=""):
-    """Return False only if the location is known and clearly outside DACH."""
+    A country code is compared with the accepted countries. A free-text
+    location is checked against the location keywords, and if no keywords are
+    configured, it is not filtered at all.
+    """
+    config = load_search_config()
     if country_code:
-        return country_code.lower() in DACH_COUNTRY_CODES
-    if not location_text:
+        return country_code.upper() in config.countries
+    if not location_text or not config.location_keywords:
         return True
     location_lower = location_text.lower()
-    return any(keyword in location_lower for keyword in DACH_KEYWORDS)
+    return any(keyword in location_lower for keyword in config.location_keywords)
 
 
 def html_to_text(html_text):
@@ -125,7 +90,7 @@ def fetch_greenhouse(board):
     jobs = []
     for posting in data.get("jobs", []):
         location = (posting.get("location") or {}).get("name") or ""
-        if not is_dach_location(location):
+        if not is_accepted_location(location):
             continue
         jobs.append(
             build_job(
@@ -148,7 +113,7 @@ def fetch_lever(board):
     jobs = []
     for posting in postings:
         location = (posting.get("categories") or {}).get("location") or ""
-        if not is_dach_location(location, posting.get("country") or ""):
+        if not is_accepted_location(location, posting.get("country") or ""):
             continue
         created_at = posting.get("createdAt")
         posted_date = (
@@ -184,7 +149,7 @@ def fetch_ashby(board):
         postal_address = (posting.get("address") or {}).get("postalAddress") or {}
         country = postal_address.get("addressCountry") or ""
         # Ashby gives the country as a name (for example "Germany"), not as a code.
-        if not is_dach_location(f"{location} {country}".strip()):
+        if not is_accepted_location(f"{location} {country}".strip()):
             continue
         jobs.append(
             build_job(
@@ -215,7 +180,7 @@ def fetch_personio(board):
     jobs = []
     for position in ElementTree.fromstring(response.content).findall("position"):
         location = position.findtext("office") or ""
-        if not is_dach_location(location):
+        if not is_accepted_location(location):
             continue
         sections = []
         for description in position.iter("jobDescription"):
@@ -257,7 +222,7 @@ def fetch_smartrecruiters(board):
             for part in (location_data.get("city"), location_data.get("country"))
             if part
         )
-        if not is_dach_location(location, location_data.get("country") or ""):
+        if not is_accepted_location(location, location_data.get("country") or ""):
             continue
         # The list does not contain the description, so fetch it per posting.
         details = get_json(f"{base_url}/{posting['id']}")
@@ -285,10 +250,11 @@ def fetch_smartrecruiters(board):
 
 
 def fetch_exa(board):
-    roles = EXA_ROLES_BY_CATEGORY.get(board["category"], "experienced professionals")
+    config = load_search_config()
+    roles = config.get_track(board["category"]).roles
+    region_text = f" in {config.region}" if config.region else ""
     query = board.get("query") or (
-        f"Job posting at {board['company']} in Germany, Austria or Switzerland "
-        f"for {roles}"
+        f"Job posting at {board['company']}{region_text} for {roles}"
     )
     return search_new_jobs(
         query,
@@ -314,11 +280,18 @@ def load_boards():
         return []
     with BOARDS_PATH.open("rb") as boards_file:
         boards = tomllib.load(boards_file).get("boards", [])
+    track_names = load_search_config().track_names
     for board in boards:
         if board.get("ats") not in ATS_FETCHERS:
             raise ValueError(
                 f"Unknown ats '{board.get('ats')}' for {board.get('company')} "
                 f"in {BOARDS_PATH}"
+            )
+        if board.get("category") not in track_names:
+            raise ValueError(
+                f"Unknown category '{board.get('category')}' for {board.get('company')} "
+                f"in {BOARDS_PATH}, it must be one of the tracks "
+                f"{', '.join(track_names)} from the search settings"
             )
     return boards
 

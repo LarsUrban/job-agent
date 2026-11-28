@@ -6,10 +6,10 @@
 #           smartrecruiters, or exa (see below)
 # slug      the company's board name in that system, as in the board URL,
 #           for example boards.greenhouse.io/<slug> or <slug>.jobs.personio.de
-# category  one of the search tracks in pipeline.py: science, consulting
+# category  name of one of the tracks in search_config.toml
 #
 # To find out which system and slug a company uses, run for example
-#   uv run probe_ats.py "Black Forest Labs" Helsing
+#   uv run probe_ats.py "Black Forest Labs" Helsing --track data
 # and copy the printed entries into this file.
 #
 # Companies without an open job API (for example on Workday or SAP
@@ -18,39 +18,40 @@
 # domains   optional list of domains to search, by default Workday and
 #           SuccessFactors
 # query     optional search text, by default a job search for the company
+#           in the region from search_config.toml, for the roles of its track
 
 [[boards]]
 company = "Anthropic"
 ats = "greenhouse"
 slug = "anthropic"
-category = "science"
+category = "data"
 
 [[boards]]
 company = "IQM"
 ats = "lever"
 slug = "iqm"
-category = "science"
+category = "data"
 
 [[boards]]
 company = "DeepL"
 ats = "ashby"
 slug = "deepl"
-category = "science"
+category = "product"
 
 [[boards]]
 company = "planqc"
 ats = "personio"
 slug = "planqc-gmbh"
-category = "science"
+category = "data"
 
 [[boards]]
 company = "Roland Berger"
 ats = "smartrecruiters"
 slug = "rolandberger"
-category = "consulting"
+category = "product"
 
 [[boards]]
 company = "Roche"
 ats = "exa"
 domains = ["roche.wd3.myworkdayjobs.com"]
-category = "science"
+category = "data"

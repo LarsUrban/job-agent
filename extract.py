@@ -4,10 +4,11 @@ import re
 import requests
 from litellm import Router
 
+from search_config import load_search_config
+
 EXTRACTION_BACKEND = "claude"
 OLLAMA_MODEL = "qwen3.5:4b"
 OLLAMA_URL = "http://localhost:11434/api/chat"
-DACH_COUNTRY_CODES = ("DE", "AT", "CH")
 MAX_ANSWER_TOKENS = 2000
 
 model_list = [
@@ -53,15 +54,17 @@ def parse_json(text):
 
 
 def normalize_country(country):
-    """Reduce a list of country codes to one code, preferring a DACH country.
+    """Reduce a list of country codes to one code, preferring an accepted country.
 
-    "DE, AT, CH" becomes "DE" and "US, AT" becomes "AT", so that a job open in
-    several countries counts as DACH if any of its offices is in DACH.
+    With DE, AT and CH accepted in the search settings, "DE, AT, CH" becomes
+    "DE" and "US, AT" becomes "AT", so that a job open in several countries
+    counts as accepted if any of its offices is in an accepted country.
     """
+    accepted_countries = load_search_config().countries
     codes = re.findall(r"\b[A-Z]{2}\b", (country or "").upper())
-    dach_codes = [code for code in codes if code in DACH_COUNTRY_CODES]
-    if dach_codes:
-        return dach_codes[0]
+    accepted_codes = [code for code in codes if code in accepted_countries]
+    if accepted_codes:
+        return accepted_codes[0]
     return codes[0] if codes else ""
 
 
