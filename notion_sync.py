@@ -10,6 +10,7 @@ from job_store import (
     same_company,
     set_job_status,
 )
+from job_boards import is_job_board_url
 from notion_store import STATUS_FROM_NOTION, fetch_all_pages, notion_request
 
 PARALLEL_MODEL_CALLS = 8
@@ -96,10 +97,27 @@ def keep_priority(row):
     return (not worked_on, not has_notes, row["created_time"])
 
 
+def prefer_employer_link(original, duplicate, dry_run):
+    # Keep the employer's own link when the kept row only has a job board link
+    if not duplicate["url"] or is_job_board_url(duplicate["url"]):
+        return
+    if original["url"] and not is_job_board_url(original["url"]):
+        return
+    print(f"   link:   {original['url'] or '(none)'} -> {duplicate['url']}")
+    original["url"] = duplicate["url"]
+    if not dry_run:
+        notion_request(
+            "PATCH",
+            f"/pages/{original['page_id']}",
+            {"properties": {"Link": {"url": duplicate["url"]}}},
+        )
+
+
 def remove_duplicates(rows, dry_run=False):
     rows = sorted(rows, key=keep_priority)
     title_matches = find_title_matches(rows)
     kept = []
+    kept_row_of_removed = {}
     removed = 0
     for row, title_match in zip(rows, title_matches):
         original = next(
@@ -114,10 +132,15 @@ def remove_duplicates(rows, dry_run=False):
         if original is None:
             kept.append(row)
             continue
+        # A title match can point to a row that was removed itself, then the
+        # row that was kept in its place is the original.
+        original = kept_row_of_removed.get(original["page_id"], original)
+        kept_row_of_removed[row["page_id"]] = original
         print(
             f"Duplicate: {row['title']} | {row['company']}\n"
             f"   of:     {original['title']} | {original['company']}"
         )
+        prefer_employer_link(original, row, dry_run)
         if not dry_run:
             notion_request("PATCH", f"/pages/{row['page_id']}", {"in_trash": True})
         removed += 1
