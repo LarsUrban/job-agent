@@ -1,8 +1,26 @@
+from functools import cache
 from pathlib import Path
 
 from extract import ask_model, parse_json
 
-PROFILE = Path("candidate_profile.md").read_text()
+PROFILE_PATH = Path("candidate_profile.md")
+
+
+class MissingProfileError(Exception):
+    pass
+
+
+@cache
+def load_profile():
+    """Read the candidate profile once, on first use, so that importing this
+    module works without the file, for example in tests."""
+    if not PROFILE_PATH.exists():
+        raise MissingProfileError(
+            f"No candidate profile at {PROFILE_PATH.resolve()}. Copy "
+            "candidate_profile.example.md to candidate_profile.md and describe "
+            "yourself there, or run ./setup.sh."
+        )
+    return PROFILE_PATH.read_text()
 
 SCORING_PROMPT = """You are an experienced career advisor. Rate how well the job posting below fits the candidate.
 Follow the candidate's stated preferences strictly, for example regarding seniority, type of employer and salary.
@@ -29,7 +47,7 @@ Job posting text:
 
 def score_job(job, details):
     prompt = SCORING_PROMPT.format(
-        profile=PROFILE,
+        profile=load_profile(),
         title=details.get("title") or job["title"],
         company=details.get("company") or "unknown",
         location=details.get("location") or "unknown",

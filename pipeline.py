@@ -20,7 +20,7 @@ from job_store import (
 )
 from linkedin_alerts import fetch_alert_jobs, find_original
 from notify import send_email
-from score import score_job
+from score import load_profile, score_job
 from search import search_jobs
 from search_config import load_search_config
 from notion_store import add_job_page, earlier_posting_note, fetch_all_pages
@@ -387,6 +387,8 @@ def main():
     global run_stats
     run_stats = RunStats()
     config = load_search_config()
+    # Stop right away without a profile, instead of failing on every job
+    load_profile()
     init_db()
     init_pair_cache()
     run_stats.notion_removed = sync_from_notion()

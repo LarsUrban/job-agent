@@ -15,7 +15,7 @@ import requests
 from job_store import DB_PATH
 from notion_store import fetch_all_pages, notion_request, text_value
 from pipeline import EXCLUDED_TITLE_PATTERN, notion_enabled
-from score import score_job
+from score import load_profile, score_job
 
 SECONDS_BETWEEN_MODEL_CALLS = 4
 MAX_TEXT_CHARACTERS = 3000
@@ -78,6 +78,9 @@ def main():
     parser.add_argument("--category", help="score all new jobs of this track again")
     parser.add_argument("--dry-run", action="store_true", help="only count the jobs")
     arguments = parser.parse_args()
+    if not arguments.dry_run:
+        # Stop right away without a profile, instead of failing on every job
+        load_profile()
 
     rows = [
         row
