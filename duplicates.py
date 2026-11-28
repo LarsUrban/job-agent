@@ -141,7 +141,8 @@ def find_stored_same_position(job):
         connection.row_factory = sqlite3.Row
         rows = connection.execute(
             "SELECT url, status, title, company, location, salary FROM jobs "
-            "WHERE title != '' AND status NOT IN ('not_a_job', 'excluded_title') "
+            "WHERE title != '' "
+            "AND status NOT IN ('not_a_job', 'excluded_title', 'duplicate') "
             "ORDER BY first_seen"
         ).fetchall()
     candidates = [

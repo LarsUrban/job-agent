@@ -78,8 +78,8 @@ def test_find_repeat_in_pipeline():
     import pipeline
 
     def check(prompts):
-        # Open stored job, the model match makes it a duplicate
-        assert pipeline.find_repeat("https://example.com/a", NEW_JOB["title"], ROCHE, "Basel", None) == (True, None)
+        # Open stored job, the model match makes it a duplicate of it
+        assert pipeline.find_repeat("https://example.com/a", NEW_JOB["title"], ROCHE, "Basel", None) == (True, STORED_URL)
         # Closed stored job, the new posting stays and points to it
         job_store.set_job_status(STORED_URL, "closed")
         duplicates.init_pair_cache()
@@ -89,7 +89,52 @@ def test_find_repeat_in_pipeline():
             "https://example.com/b", NEW_JOB["title"], ROCHE, "Basel", "99,000 - 154,000 CHF"
         ) == (False, STORED_URL)
         # Same link stays a duplicate
-        assert pipeline.find_repeat(STORED_URL, NEW_JOB["title"], ROCHE, "Basel", None) == (True, None)
+        assert pipeline.find_repeat(STORED_URL, NEW_JOB["title"], ROCHE, "Basel", None) == (True, STORED_URL)
+
+    run_with_fake_model('{"matches": [1]}', check)
+
+
+def test_process_job_stores_related_url():
+    import sqlite3
+
+    import pipeline
+
+    def check(prompts):
+        details = {
+            "is_job_posting": True,
+            "country": next(iter(pipeline.load_search_config().countries)),
+            "title": NEW_JOB["title"],
+            "company": ROCHE,
+            "location": "Basel",
+            "salary": None,
+        }
+        originals = (pipeline.extract_details, pipeline.score_job, pipeline.notion_enabled,
+                     pipeline.SECONDS_BETWEEN_MODEL_CALLS)
+        pipeline.extract_details = lambda job: details
+        pipeline.score_job = lambda job, found_details: {"fit_score": 7, "reason": "fits"}
+        pipeline.notion_enabled = lambda: False
+        pipeline.SECONDS_BETWEEN_MODEL_CALLS = 0
+        try:
+            job = {"title": NEW_JOB["title"], "url": "https://example.com/a", "posted_date": ""}
+            assert pipeline.process_job(job, "science") is None
+            job_store.set_job_status(STORED_URL, "closed")
+            duplicates.init_pair_cache()
+            job = {"title": NEW_JOB["title"], "url": "https://example.com/b", "posted_date": ""}
+            new_job = pipeline.process_job(job, "science")
+            assert new_job["notes"].endswith(STORED_URL)
+        finally:
+            (pipeline.extract_details, pipeline.score_job, pipeline.notion_enabled,
+             pipeline.SECONDS_BETWEEN_MODEL_CALLS) = originals
+        with sqlite3.connect(job_store.DB_PATH) as connection:
+            rows = {
+                url: (status, related_url)
+                for url, status, related_url in connection.execute(
+                    "SELECT url, status, related_url FROM jobs"
+                )
+            }
+        assert rows["https://example.com/a"] == ("duplicate", STORED_URL)
+        assert rows["https://example.com/b"] == ("new", STORED_URL)
+        assert rows[STORED_URL] == ("closed", None)
 
     run_with_fake_model('{"matches": [1]}', check)
 

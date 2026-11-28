@@ -18,6 +18,9 @@ EXTRA_COLUMNS = {
     "category": "TEXT",
     "fit_score": "INTEGER",
     "fit_reason": "TEXT",
+    # Link of the stored job this one refers to. For status duplicate the
+    # original posting, for a new job an earlier posting that was closed.
+    "related_url": "TEXT",
 }
 
 # Old status names and their current names. Databases created before a
@@ -219,9 +222,11 @@ def matching_jobs(title, company, location, salary):
         return
     key = (normalize_company(company), normalize_title(title))
     with sqlite3.connect(DB_PATH) as connection:
+        # Duplicates are only compared through their original, so a duplicate
+        # of a job that was closed later does not hide a new posting.
         rows = connection.execute(
             "SELECT url, status, title, company, location, salary FROM jobs "
-            "ORDER BY first_seen"
+            "WHERE status != 'duplicate' ORDER BY first_seen"
         ).fetchall()
     for stored_url, stored_status, *stored in rows:
         stored_title, stored_company = stored[0], stored[1]
@@ -268,14 +273,15 @@ def add_job(
     category=None,
     fit_score=None,
     fit_reason=None,
+    related_url=None,
 ):
     with sqlite3.connect(DB_PATH) as connection:
         connection.execute(
             """
             INSERT OR IGNORE INTO jobs
                 (url, title, company, posted_date, first_seen, status,
-                 location, salary, category, fit_score, fit_reason)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 location, salary, category, fit_score, fit_reason, related_url)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 url,
@@ -289,6 +295,7 @@ def add_job(
                 category,
                 fit_score,
                 fit_reason,
+                related_url,
             ),
         )
 

@@ -13,6 +13,7 @@ from job_store import (
     DB_PATH,
     add_job,
     find_closed_posting,
+    find_known_job,
     init_db,
     is_known,
 )
@@ -54,11 +55,12 @@ def notion_enabled():
 
 
 def find_repeat(url, title, company, location, salary):
-    """Returns (is_duplicate, closed_url). A posting that repeats a stored
-    open job is a duplicate. One that only repeats a closed job is kept, and
-    closed_url points to the earlier posting."""
-    if is_known(url, title, company, location, salary):
-        return True, None
+    """Returns (is_duplicate, related_url). A posting that repeats a stored
+    open job is a duplicate of it. One that only repeats a closed job is kept,
+    and related_url points to the earlier posting."""
+    known_url = find_known_job(url, title, company, location, salary)
+    if known_url:
+        return True, known_url
     job = {"title": title, "company": company, "location": location, "salary": salary}
     try:
         match = find_stored_same_position(job)
@@ -66,7 +68,7 @@ def find_repeat(url, title, company, location, salary):
         print(f"   ! duplicate check failed, keeping job: {error}")
         match = None
     if match and match["status"] not in CLOSED_STATUSES:
-        return True, None
+        return True, match["url"]
     if match:
         return False, match["url"]
     return False, find_closed_posting(title, company, location, salary)
@@ -102,13 +104,13 @@ def process_job(job, category):
     salary = details.get("salary") or None
     posted_date = job["posted_date"] or None
 
-    closed_url = None
+    related_url = None
     if not details.get("is_job_posting"):
         status = "not_a_job"
     elif details.get("country") not in load_search_config().countries:
         status = "wrong_country"
     else:
-        is_duplicate, closed_url = find_repeat(job["url"], title, company, location, salary)
+        is_duplicate, related_url = find_repeat(job["url"], title, company, location, salary)
         status = "duplicate" if is_duplicate else "new"
 
     fit_score = None
@@ -133,6 +135,7 @@ def process_job(job, category):
         category,
         fit_score,
         fit_reason,
+        related_url,
     )
     score_text = f"{fit_score}/10" if fit_score is not None else "-"
     print(f"   {status:<13} {score_text:>5}  {title[:60]} | {company}")
@@ -152,10 +155,10 @@ def process_job(job, category):
         "category": category,
         "fit_score": fit_score or 0,
         "fit_reason": fit_reason or "",
-        "notes": earlier_posting_note(closed_url) if closed_url else "",
+        "notes": earlier_posting_note(related_url) if related_url else "",
     }
-    if closed_url:
-        print(f"   earlier posting was closed: {closed_url}")
+    if related_url:
+        print(f"   earlier posting was closed: {related_url}")
 
     if notion_enabled():
         try:

@@ -1,3 +1,4 @@
+import sqlite3
 import tempfile
 from pathlib import Path
 
@@ -164,6 +165,52 @@ def test_open_job_wins_over_closed():
         assert found == "https://example.com/open"
 
     with_roche_database(check)
+
+
+def test_add_job_stores_related_url():
+    def check():
+        add_job(ROCHE_REPOST_URL, "Senior Quantum Chemistry ML Scientist", ROCHE,
+                status="duplicate", related_url=ROCHE_URL)
+        with sqlite3.connect(job_store.DB_PATH) as connection:
+            rows = dict(connection.execute("SELECT url, related_url FROM jobs").fetchall())
+        assert rows == {ROCHE_URL: None, ROCHE_REPOST_URL: ROCHE_URL}
+
+    with_roche_database(check)
+
+
+def test_init_db_migrates_old_database():
+    # A database from before related_url and the other extra columns
+    with tempfile.TemporaryDirectory() as folder:
+        original_path = job_store.DB_PATH
+        job_store.DB_PATH = str(Path(folder) / "jobs.db")
+        try:
+            with sqlite3.connect(job_store.DB_PATH) as connection:
+                connection.execute(
+                    "CREATE TABLE jobs (url TEXT PRIMARY KEY, title TEXT, company TEXT, "
+                    "posted_date TEXT, first_seen TEXT, status TEXT)"
+                )
+                connection.execute(
+                    "INSERT INTO jobs VALUES (?, ?, ?, ?, ?, ?)",
+                    (ROCHE_URL, "Machine Learning Scientist - Quantum Chemistry", ROCHE,
+                     None, "2026-11-25", "outside_dach"),
+                )
+            init_db()
+            init_db()  # A second run changes nothing
+            with sqlite3.connect(job_store.DB_PATH) as connection:
+                connection.row_factory = sqlite3.Row
+                columns = [row["name"] for row in connection.execute("PRAGMA table_info(jobs)")]
+                old_row = dict(connection.execute("SELECT * FROM jobs").fetchone())
+            assert "related_url" in columns
+            assert columns.count("related_url") == 1
+            assert old_row["related_url"] is None
+            assert old_row["title"] == "Machine Learning Scientist - Quantum Chemistry"
+            assert old_row["status"] == "wrong_country"
+            # New rows can be added after the migration
+            add_job(ROCHE_REPOST_URL, "Senior Quantum Chemistry ML Scientist", ROCHE,
+                    status="duplicate", related_url=ROCHE_URL)
+            assert find_known_job(ROCHE_REPOST_URL) == ROCHE_REPOST_URL
+        finally:
+            job_store.DB_PATH = original_path
 
 
 if __name__ == "__main__":
