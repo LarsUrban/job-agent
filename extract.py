@@ -7,6 +7,7 @@ from litellm import Router
 EXTRACTION_BACKEND = "claude"
 OLLAMA_MODEL = "qwen3.5:4b"
 OLLAMA_URL = "http://localhost:11434/api/chat"
+DACH_COUNTRY_CODES = ("DE", "AT", "CH")
 
 model_list = [
     {"model_name": "claude", "litellm_params": {"model": "anthropic/claude-haiku-5-5"}},
@@ -32,8 +33,8 @@ Return only a JSON object with these keys:
 - "is_job_posting": true if the page is a single concrete job posting, otherwise false
 - "title": the job title only, without company name, location or job board name
 - "company": the hiring company (not the job board or recruiting agency, if the employer is named)
-- "location": the work location as stated, e.g. "Munich" or "Remote (Germany)"
-- "country": the country code of the work location, e.g. "DE", "AT", "CH", "US", or "" if unknown
+- "location": the work location as stated, e.g. "Munich" or "Remote (Germany)". If several offices are listed, give all of them, e.g. "Berlin, Munich, Vienna"
+- "country": the country code of the work location, e.g. "DE", "AT", "CH", "US". If the offices are in several countries, give all codes separated by commas, e.g. "DE, AT, CH". Use "" if unknown
 - "salary": the salary exactly as stated by the employer, or "" if not stated. Ignore salaries marked as estimated.
 Never invent values. Use "" when something is not on the page.
 
@@ -48,6 +49,19 @@ def parse_json(text):
     if not match:
         raise ValueError(f"No JSON object found in model answer: {text[:200]}")
     return json.loads(match.group(0))
+
+
+def normalize_country(country):
+    """Reduce a list of country codes to one code, preferring a DACH country.
+
+    "DE, AT, CH" becomes "DE" and "US, AT" becomes "AT", so that a job open in
+    several countries counts as DACH if any of its offices is in DACH.
+    """
+    codes = re.findall(r"\b[A-Z]{2}\b", (country or "").upper())
+    dach_codes = [code for code in codes if code in DACH_COUNTRY_CODES]
+    if dach_codes:
+        return dach_codes[0]
+    return codes[0] if codes else ""
 
 
 def ask_model(prompt, model_group="claude"):
@@ -81,4 +95,6 @@ def extract_details(job):
         answer = ask_ollama(prompt)
     else:
         answer = ask_model(prompt, EXTRACTION_BACKEND)
-    return parse_json(answer)
+    details = parse_json(answer)
+    details["country"] = normalize_country(details.get("country"))
+    return details
