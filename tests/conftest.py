@@ -12,7 +12,8 @@ EXAMPLE_CONFIG = Path(__file__).resolve().parent.parent / "search_config.example
 @pytest.fixture(autouse=True)
 def isolated_data(request, tmp_path, monkeypatch):
     """Tests without the live marker never touch the real jobs.db or search
-    settings. They use an empty database and search_config.example.toml."""
+    settings. They use an empty database with the current schema and
+    search_config.example.toml."""
     if request.node.get_closest_marker("live"):
         yield
         return
@@ -24,5 +25,6 @@ def isolated_data(request, tmp_path, monkeypatch):
     monkeypatch.setenv("SEARCH_CONFIG_PATH", str(EXAMPLE_CONFIG))
     monkeypatch.delenv("NOTION_DATABASE_URL", raising=False)
     load_search_config.cache_clear()
+    job_store.init_db()
     yield
     load_search_config.cache_clear()

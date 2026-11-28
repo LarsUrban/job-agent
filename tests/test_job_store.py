@@ -226,3 +226,18 @@ def test_linkedin_seen_row_counts_only_by_link():
 
     with_roche_database(check)
 
+
+def test_same_title_with_longer_company_name():
+    def check():
+        add_job("https://academicgates.com/most", "Postdoc Computational Chemist MOST",
+                "Helmholtz Zentrum Berlin", location="Jena")
+        found = find_known_job(
+            "https://euraxess.ec.europa.eu/jobs/1",
+            "Postdoc Computational Chemist (MOST)",
+            "Helmholtz-Zentrum Berlin für Materialien und Energie",
+        )
+        assert found == "https://academicgates.com/most"
+        # A different employer that only shares one word stays apart
+        assert find_known_job("https://example.com/x", "Postdoc Computational Chemist MOST", "Helmholtz Munich") is None
+
+    with_roche_database(check)

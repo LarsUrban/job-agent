@@ -1,4 +1,8 @@
+import sqlite3
+
+import job_store
 import notion_sync
+from job_store import add_job
 from notion_sync import remove_duplicates
 
 
@@ -184,3 +188,48 @@ def test_same_link_as_closed_row_is_removed():
     assert kept == ["closed"]
     assert trashed(requests) == ["new"]
 
+
+
+def db_rows():
+    with sqlite3.connect(job_store.DB_PATH) as connection:
+        return {
+            url: (status, related_url)
+            for url, status, related_url in connection.execute(
+                "SELECT url, status, related_url FROM jobs"
+            )
+        }
+
+
+def test_removed_row_is_marked_duplicate_in_db():
+    older = make_row("old", created="2026-11-25")
+    newer = make_row("new", created="2026-11-28")
+    for row in (older, newer):
+        add_job(row["url"], row["title"], row["company"], status="new")
+    run([newer, older], {"new": "old"})
+    rows = db_rows()
+    assert rows[older["url"]] == ("new", None)
+    assert rows[newer["url"]] == ("duplicate", older["url"])
+
+
+def test_link_swap_marks_old_link_as_duplicate():
+    # The kept row has a job board link, the removed one the employer link.
+    # The kept page takes over the employer link, so the board link is redundant.
+    older = make_row("old", created="2026-11-25", url="https://www.stepstone.de/job/1")
+    newer = make_row("new", created="2026-11-28", url="https://careers.example.com/job/1")
+    for row in (older, newer):
+        add_job(row["url"], row["title"], row["company"], status="new")
+    run([newer, older], {"new": "old"})
+    rows = db_rows()
+    assert rows["https://careers.example.com/job/1"] == ("new", None)
+    assert rows["https://www.stepstone.de/job/1"] == ("duplicate", "https://careers.example.com/job/1")
+
+
+def test_kept_rows_are_not_marked():
+    watch = make_row("watch", status="watch", created="2026-11-25")
+    applied = make_row("applied", status="applied", created="2026-11-28")
+    for row in (watch, applied):
+        add_job(row["url"], row["title"], row["company"], status=row["status"])
+    run([applied, watch], {"applied": "watch"})
+    rows = db_rows()
+    assert rows[watch["url"]] == ("watch", None)
+    assert rows[applied["url"]] == ("applied", None)

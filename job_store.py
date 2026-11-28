@@ -226,7 +226,7 @@ def matching_jobs(title, company, location, salary):
     """Yields (url, status) of stored jobs that are the same position, oldest first."""
     if not title or not company:
         return
-    key = (normalize_company(company), normalize_title(title))
+    title_key = normalize_title(title)
     with sqlite3.connect(DB_PATH) as connection:
         placeholders = ", ".join("?" for _ in LINK_ONLY_STATUSES)
         rows = connection.execute(
@@ -236,9 +236,10 @@ def matching_jobs(title, company, location, salary):
         ).fetchall()
     for stored_url, stored_status, *stored in rows:
         stored_title, stored_company = stored[0], stored[1]
-        if (
-            normalize_company(stored_company), normalize_title(stored_title)
-        ) == key or is_reposting(title, company, location, salary, stored):
+        same_title = normalize_title(stored_title) == title_key
+        if (same_title and same_company(company, stored_company)) or is_reposting(
+            title, company, location, salary, stored
+        ):
             yield stored_url, stored_status
 
 
@@ -304,6 +305,17 @@ def add_job(
                 related_url,
             ),
         )
+
+
+def mark_duplicate(url, original_url):
+    """Sets a stored job to status duplicate of original_url. Returns the
+    number of changed rows, 0 when the job is not stored."""
+    with sqlite3.connect(DB_PATH) as connection:
+        cursor = connection.execute(
+            "UPDATE jobs SET status = 'duplicate', related_url = ? WHERE url = ?",
+            (original_url, url),
+        )
+        return cursor.rowcount
 
 
 def set_job_status(url, status):

@@ -8,6 +8,7 @@ from job_store import (
     add_job,
     init_db,
     is_known,
+    mark_duplicate,
     same_company,
     set_job_status,
 )
@@ -233,9 +234,15 @@ def remove_duplicates(rows, dry_run=False):
             f"   of:     {original['title']} | {original['company']}"
         )
         merge_notes(original, row, dry_run)
+        original_url = original["url"]
         prefer_employer_link(original, row, dry_run)
         if not dry_run:
             notion_request("PATCH", f"/pages/{row['page_id']}", {"in_trash": True})
+            # The kept page may have taken over the link of the removed one,
+            # then its old link is the one that is now redundant in jobs.db.
+            redundant_url = original_url if original["url"] != original_url else row["url"]
+            if redundant_url and redundant_url != original["url"]:
+                mark_duplicate(redundant_url, original["url"])
         removed += 1
     return kept, removed
 
