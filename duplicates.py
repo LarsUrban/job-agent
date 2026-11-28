@@ -19,8 +19,7 @@ SAME_POSITION_PROMPT = """Job postings from the same employer are listed below.
 Decide which of the numbered candidates are exactly the same open position as the new posting.
 
 Count a candidate for the same role written differently, for example a direct translation between German and English, or the same title with added gender markers, location or company name.
-Also count a candidate when the employer seems to have posted the same position again under a new title. This includes a different seniority level such as Senior, as long as the location is the same, the titles share the same specialization or focus, and the salaries do not differ.
-Do not count a candidate if one of the two titles names a team, product, client segment, specialization, practice area, topic or focus that the other title does not name. Also do not count it if the location or the salary range differs. This holds even when the roles are related. A location or salary given as unknown is not a difference.
+Do not count a candidate if one of the two titles names a team, product, client segment, specialization, practice area, topic or focus that the other title does not name. Also do not count it if the seniority level, the location or the salary range differs. This holds even when the roles are related. A location or salary given as unknown is not a difference.
 When in doubt, do not count it.
 
 Return only a JSON object with one key:
@@ -54,7 +53,7 @@ def init_pair_cache():
 
 # Raise this when SAME_POSITION_PROMPT changes, so answers to the old prompt
 # are not reused.
-PROMPT_VERSION = 2
+PROMPT_VERSION = 3
 
 
 def position_key(job):
