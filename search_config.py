@@ -1,9 +1,10 @@
 """Read the search settings of the job agent from a TOML file.
 
 The settings describe what the agent searches for: the tracks (kinds of jobs,
-each with its own Exa search texts), the accepted countries, the region
-named in generated searches, the fit score thresholds and the track for
-LinkedIn job alerts. See search_config.example.toml for the format.
+each with its own Exa search texts, a description used to sort jobs into
+tracks and a search interval), the preferred and further accepted countries,
+the region named in generated searches, the fit score thresholds and the track
+for LinkedIn job alerts. See search_config.example.toml for the format.
 
 The path of the file is taken from the environment variable
 SEARCH_CONFIG_PATH, by default ../job-agent-data/search_config.toml.
@@ -15,6 +16,7 @@ Usage for a quick check of the file:
 import os
 import tomllib
 from dataclasses import dataclass
+from datetime import date
 from functools import cache
 from pathlib import Path
 
@@ -34,7 +36,7 @@ NOTION_COLORS = {
     "red",
 }
 DEFAULT_ROLES = "experienced professionals"
-DEFAULT_SCORES = {"show": 5, "notify": 6, "remind": 7}
+DEFAULT_SCORES = {"show": 5, "notify": 6, "remind": 7, "other_countries": 8, "board": 0}
 
 
 class SearchConfigError(Exception):
@@ -47,6 +49,15 @@ class Track:
     color: str
     roles: str
     queries: tuple[str, ...]
+    # Tells the model which jobs belong to this track. Defaults to roles.
+    description: str = ""
+    # The track's searches run only every this many days.
+    every_days: int = 1
+
+    def is_due(self, day=None):
+        """True on the days on which this track's searches run."""
+        day = day or date.today()
+        return day.toordinal() % self.every_days == 0
 
 
 @dataclass(frozen=True)
@@ -59,6 +70,25 @@ class SearchConfig:
     min_score_to_notify: int
     min_score_to_remind: int
     linkedin_track: str
+    # Further accepted countries. Jobs there are scored, but only reach the
+    # board and the email with at least min_score_other_countries.
+    other_countries: frozenset[str] = frozenset()
+    min_score_other_countries: int = DEFAULT_SCORES["other_countries"]
+    # Jobs below this score stay in jobs.db and are not written to the board.
+    min_score_for_board: int = DEFAULT_SCORES["board"]
+
+    @property
+    def accepted_countries(self):
+        return self.countries | self.other_countries
+
+    def is_on_board(self, fit_score, country):
+        """Whether a scored job goes to the board and may be sent by email."""
+        score = fit_score or 0
+        if score < self.min_score_for_board:
+            return False
+        if country not in self.countries and score < self.min_score_other_countries:
+            return False
+        return True
 
     @property
     def track_names(self):
@@ -101,7 +131,30 @@ def parse_track(data, index):
     if not isinstance(roles, str) or not roles.strip():
         raise SearchConfigError(f"Track {name!r} has an empty roles text")
     queries = require_string_list(data.get("queries", []), f"Track {name!r} queries")
-    return Track(name=name, color=color, roles=roles.strip(), queries=tuple(queries))
+    description = data.get("description", roles)
+    if not isinstance(description, str) or not description.strip():
+        raise SearchConfigError(f"Track {name!r} has an empty description")
+    every_days = data.get("every_days", 1)
+    if not isinstance(every_days, int) or isinstance(every_days, bool) or every_days < 1:
+        raise SearchConfigError(f"Track {name!r}: every_days must be a whole number of at least 1")
+    return Track(
+        name=name,
+        color=color,
+        roles=roles.strip(),
+        queries=tuple(queries),
+        description=" ".join(description.split()),
+        every_days=every_days,
+    )
+
+
+def parse_countries(value, field_name):
+    countries = [country.upper() for country in require_string_list(value, field_name)]
+    invalid_countries = [country for country in countries if len(country) != 2]
+    if invalid_countries:
+        raise SearchConfigError(
+            f"{field_name} must be two letter codes, invalid: {', '.join(invalid_countries)}"
+        )
+    return countries
 
 
 def parse_search_config(data):
@@ -115,15 +168,10 @@ def parse_search_config(data):
     if duplicates:
         raise SearchConfigError(f"Track names must be unique, repeated: {', '.join(duplicates)}")
 
-    countries = require_string_list(data.get("countries", []), "countries")
+    countries = parse_countries(data.get("countries", []), "countries")
     if not countries:
         raise SearchConfigError("countries must list at least one country code")
-    countries = [country.upper() for country in countries]
-    invalid_countries = [country for country in countries if len(country) != 2]
-    if invalid_countries:
-        raise SearchConfigError(
-            f"countries must be two letter codes, invalid: {', '.join(invalid_countries)}"
-        )
+    other_countries = parse_countries(data.get("other_countries", []), "other_countries")
 
     region = data.get("region", "")
     if not isinstance(region, str):
@@ -161,6 +209,9 @@ def parse_search_config(data):
         min_score_to_notify=scores["notify"],
         min_score_to_remind=scores["remind"],
         linkedin_track=linkedin_track,
+        other_countries=frozenset(other_countries) - frozenset(countries),
+        min_score_other_countries=scores["other_countries"],
+        min_score_for_board=scores["board"],
     )
 
 
@@ -188,14 +239,20 @@ if __name__ == "__main__":
     config = load_search_config()
     print(f"Settings from {config_path()}")
     print(f"Countries: {', '.join(sorted(config.countries))}")
+    print(f"Other countries: {', '.join(sorted(config.other_countries)) or '(none)'}")
     print(f"Region: {config.region or '(none)'}")
     print(f"Location keywords: {len(config.location_keywords)}")
     print(
         f"Scores: show {config.min_score_to_show}, notify {config.min_score_to_notify}, "
-        f"remind {config.min_score_to_remind}"
+        f"remind {config.min_score_to_remind}, other countries "
+        f"{config.min_score_other_countries}, board {config.min_score_for_board}"
     )
     print(f"LinkedIn track: {config.linkedin_track}")
     for track in config.tracks:
-        print(f"\nTrack {track.name} ({track.color}), roles: {track.roles}")
+        print(
+            f"\nTrack {track.name} ({track.color}), every {track.every_days} day(s), "
+            f"roles: {track.roles}"
+        )
+        print(f"  Description: {track.description}")
         for query in track.queries:
             print(f"  {query}")

@@ -9,6 +9,12 @@
 # Countries in which jobs are accepted, as two letter ISO codes.
 countries = ["DE", "AT", "CH"]
 
+# Optional. Further countries in which a job is only of interest if it fits
+# very well. Jobs there are scored as well, but only reach the board and the
+# email with at least the score scores.other_countries. Without this list,
+# jobs outside the countries above are dropped.
+# other_countries = ["GB", "NL", "US"]
+
 # The same area in words. It is added to searches the agent builds itself,
 # for example on company career sites without an open job API. Leave it
 # empty ("") to search without a location.
@@ -16,8 +22,9 @@ region = "Germany, Austria or Switzerland"
 
 # Words that mark a location as inside the accepted countries. They are used
 # for career board postings that give the location only as free text, so list
-# country names and the cities you care about, in lower case. If the list is
-# empty, such postings are not filtered by location.
+# country names and the cities you care about, in lower case, also those in
+# other_countries. If the list is empty, such postings are not filtered by
+# location.
 location_keywords = [
     "germany",
     "deutschland",
@@ -44,6 +51,11 @@ notify = 6
 # The first email of each day also lists open jobs with at least this score
 # that are still marked New or Watch, as a reminder to apply.
 remind = 7
+# Jobs in other_countries need at least this score for the board and email.
+other_countries = 8
+# Jobs below this score are kept in jobs.db only and are not written to the
+# Notion board. 0 writes every scored job to the board.
+board = 4
 
 # Optional. Only used when LinkedIn job alerts are set up in ./setup.sh.
 # Without this section, jobs from the alerts are filed under the first track.
@@ -58,6 +70,18 @@ name = "data"
 color = "blue"
 # Who the Exa search on company career pages should look for.
 roles = "data scientists or machine learning engineers"
+# Optional. What kind of jobs belong to this track. The model reads every job
+# and files it under the track whose description fits best, whatever search
+# or career board found it. Jobs that fit no track are not scored and do not
+# reach the board. Without a description, the roles text is used.
+description = """
+Data science and machine learning engineering, for example forecasting,
+recommendation systems or pricing models. Excludes data entry, BI reporting
+and pure data engineering roles.
+"""
+# Optional. Run this track's searches and career boards only every this many
+# days, for example 7 for once a week. Default 1, every day.
+every_days = 1
 # Search texts for the daily Exa job search.
 queries = [
     "Job posting: Senior Data Scientist in Berlin, apply now",
@@ -69,6 +93,7 @@ queries = [
 name = "product"
 color = "orange"
 roles = "product managers"
+description = "Product management for software or data products."
 queries = [
     "Job posting: Product Manager for a data platform in Munich, apply now",
     "Job posting: Technical Product Manager for machine learning products in Germany",

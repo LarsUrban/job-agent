@@ -177,11 +177,12 @@ What the agent searches for is set in `search_config.toml` in your private data 
 
 | Setting | Meaning |
 |---------|---------|
-| `[[tracks]]` | One entry per kind of job. Each has a `name`, a Notion `color`, a `roles` text for the Exa search on company career pages and a list of `queries`. Phrase the queries like a description of the page you want, e.g. "Job posting: we are hiring a Data Scientist in Berlin, apply now". |
+| `[[tracks]]` | One entry per kind of job. Each has a `name`, a Notion `color`, a `roles` text for the Exa search on company career pages and a list of `queries`. Phrase the queries like a description of the page you want, e.g. "Job posting: we are hiring a Data Scientist in Berlin, apply now". Optional are a `description`, with which the model files every job under the track it fits best whatever search found it, and `every_days`, to run the track's searches and career boards only every so many days, e.g. 7 for once a week. Jobs that fit no track are not scored and do not reach the board. |
 | `countries` | Accepted countries as two letter codes, e.g. `["DE", "AT", "CH"]`. |
+| `other_countries` | Optional. Further countries where a job only counts if it fits very well, e.g. `["GB", "US"]`. |
 | `region` | The same area in words, added to searches the agent builds itself. |
 | `location_keywords` | Country and city names used to filter career board postings that give their location only as text. |
-| `[scores]` | `show` for the terminal report (default 5), `notify` for the email and the Good matches view (default 6), `remind` for the daily reminder of open top picks (default 7). |
+| `[scores]` | `show` for the terminal report (default 5), `notify` for the email and the Good matches view (default 6), `remind` for the daily reminder of open top picks (default 7), `other_countries` for jobs in the other countries (default 8) and `board`, below which a job is kept in the database only and not written to Notion (default 0). |
 | `[linkedin]` | Optional. `track` under which jobs from LinkedIn alerts are filed, by default the first track. |
 
 Check the file with `uv run search_config.py`, then commit and push it in `job-agent-data` so that the daily run uses it.
@@ -200,7 +201,7 @@ uv run --env-file .env rescore.py --category data --dry-run
 uv run --env-file .env rescore.py --category data
 ```
 
-The dry run only lists the jobs that would be rated. `rescore.py` updates both the database and the Notion board. Afterwards push the database in `job-agent-data`.
+The dry run only lists the jobs that would be rated. `rescore.py` updates both the database and the Notion board. Jobs that now reach the board are added to Notion, and jobs that fall below it are removed from Notion if their status there is still New. Use `--all` instead of `--category` for every open job. After a change of the tracks, add `--retriage` so that the model sorts the jobs into tracks again. Before, pull the database in `job-agent-data`, and afterwards push it.
 
 ## Tests
 
@@ -275,7 +276,7 @@ Your profile, your search settings, the job database, your email address, your c
 | `export_to_notion.py` | Copies jobs from the database to Notion |
 | `show_jobs.py` | Lists stored jobs in the terminal |
 | `set_status.py` | Changes the status of jobs in the terminal |
-| `rescore.py` | Rates stored jobs again, those without a score or reason, a whole track or single jobs with `--url`, and updates Notion |
+| `rescore.py` | Rates stored jobs again, those without a score or reason, a whole track, all open jobs or single jobs with `--url`, optionally sorts them into tracks again, and updates Notion |
 | `tests/` | Tests, see [Tests](#tests) |
 | `.github/workflows/daily.yml` | The automatic runs |
 | `legacy/` | The first, agent based version |

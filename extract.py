@@ -46,7 +46,11 @@ Return only a JSON object with these keys:
 - "location": the work location as stated, e.g. "Munich" or "Remote (Germany)". If several offices are listed, give all of them, e.g. "Berlin, Munich, Vienna"
 - "country": the country code of the work location, e.g. "DE", "AT", "CH", "US". If the offices are in several countries, give all codes separated by commas, e.g. "DE, AT, CH". Use "" if unknown
 - "salary": the salary exactly as stated by the employer, or "" if not stated. Ignore salaries marked as estimated.
+- "track": the name of the one track below that the job belongs to, judged by what the job is about. Use "none" if it belongs to none of them. If you are unsure whether it belongs to a track, choose the closest track rather than "none".
 Never invent values. Use "" when something is not on the page.
+
+Tracks:
+{tracks}
 
 Page title: {title}
 
@@ -61,19 +65,42 @@ def parse_json(text):
     return json.loads(match.group(0))
 
 
+NO_TRACK = "none"
+
+
 def normalize_country(country):
     """Reduce a list of country codes to one code, preferring an accepted country.
 
-    With DE, AT and CH accepted in the search settings, "DE, AT, CH" becomes
-    "DE" and "US, AT" becomes "AT", so that a job open in several countries
-    counts as accepted if any of its offices is in an accepted country.
+    With DE, AT and CH as countries in the search settings, "DE, AT, CH"
+    becomes "DE" and "US, AT" becomes "AT", so that a job open in several
+    countries counts as accepted if any of its offices is in an accepted
+    country. The preferred countries come before the other_countries.
     """
-    accepted_countries = load_search_config().countries
+    config = load_search_config()
     codes = re.findall(r"\b[A-Z]{2}\b", (country or "").upper())
-    accepted_codes = [code for code in codes if code in accepted_countries]
-    if accepted_codes:
-        return accepted_codes[0]
+    for accepted in (config.countries, config.other_countries):
+        accepted_codes = [code for code in codes if code in accepted]
+        if accepted_codes:
+            return accepted_codes[0]
     return codes[0] if codes else ""
+
+
+def tracks_text():
+    return "\n".join(
+        f"- {track.name}: {track.description}" for track in load_search_config().tracks
+    )
+
+
+def normalize_track(track):
+    """Return a known track name, NO_TRACK, or None if the answer is unusable."""
+    names = load_search_config().track_names
+    value = (track or "").strip().lower()
+    if value == NO_TRACK:
+        return NO_TRACK
+    for name in names:
+        if name.lower() == value:
+            return name
+    return None
 
 
 def ask_model(prompt, model_group="claude"):
@@ -108,11 +135,14 @@ def ask_ollama(prompt):
 
 
 def extract_details(job):
-    prompt = EXTRACTION_PROMPT.format(title=job["title"], text=job["text"])
+    prompt = EXTRACTION_PROMPT.format(
+        title=job["title"], text=job["text"], tracks=tracks_text()
+    )
     if EXTRACTION_BACKEND == "ollama":
         answer = ask_ollama(prompt)
     else:
         answer = ask_model(prompt, EXTRACTION_BACKEND)
     details = parse_json(answer)
     details["country"] = normalize_country(details.get("country"))
+    details["track"] = normalize_track(details.get("track"))
     return details

@@ -8,7 +8,7 @@ from datetime import date
 
 from careers import fetch_career_jobs
 from duplicates import find_stored_same_position, init_pair_cache
-from extract import extract_details
+from extract import NO_TRACK, extract_details
 from job_store import (
     CLOSED_STATUSES,
     DB_PATH,
@@ -34,6 +34,12 @@ REMIND_STATUSES = {"new", "watch"}
 # Status of the bookkeeping row that marks a LinkedIn job as already handled,
 # so that Exa is not asked again for it in later runs.
 LINKEDIN_SEEN_STATUS = "linkedin_seen"
+
+# Jobs that fit none of the tracks are stored with this status and not scored.
+NO_TRACK_STATUS = "no_track"
+# Scored jobs that stay below the board thresholds of the search settings are
+# stored with this status and not written to Notion or sent by email.
+BELOW_BOARD_STATUS = "below_board"
 
 
 @dataclass
@@ -114,6 +120,11 @@ def process_job(job, category):
         print(f"   ! extraction failed: {error}")
         return None
 
+    config = load_search_config()
+    track = details.get("track")
+    if track and track != NO_TRACK:
+        category = track
+
     title = details.get("title") or job["title"]
     company = details.get("company") or ""
     location = details.get("location") or None
@@ -123,8 +134,10 @@ def process_job(job, category):
     related_url = None
     if not details.get("is_job_posting"):
         status = "not_a_job"
-    elif details.get("country") not in load_search_config().countries:
+    elif details.get("country") not in config.accepted_countries:
         status = "wrong_country"
+    elif track == NO_TRACK:
+        status = NO_TRACK_STATUS
     else:
         is_duplicate, related_url = find_repeat(job["url"], title, company, location, salary)
         status = "duplicate" if is_duplicate else "new"
@@ -139,6 +152,8 @@ def process_job(job, category):
             time.sleep(SECONDS_BETWEEN_MODEL_CALLS)
         except Exception as error:
             print(f"   ! scoring failed: {error}")
+        if fit_score is not None and not config.is_on_board(fit_score, details.get("country")):
+            status = BELOW_BOARD_STATUS
 
     add_job(
         job["url"],
@@ -394,6 +409,9 @@ def main():
     run_stats.notion_removed = sync_from_notion()
     new_jobs = []
     for track in config.tracks:
+        if not track.is_due():
+            print(f"\n[{track.name}] Not due today, searched every {track.every_days} days")
+            continue
         for query in track.queries:
             print(f"\n[{track.name}] Searching: {query}")
             for job in search_jobs(query):

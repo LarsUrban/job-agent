@@ -3,8 +3,9 @@
 Supported applicant tracking systems (ATS) are Greenhouse, Lever, Ashby,
 Personio and SmartRecruiters. Every job is returned in the same format as
 search.search_jobs, so the pipeline can process both sources the same way.
-Postings with a known location outside the countries from the search settings
-(search_config.toml) are dropped here already, to save model calls later.
+Postings with a known location outside the accepted countries from the search
+settings (search_config.toml) are dropped here already, to save model calls
+later.
 
 For companies whose career site has no open API (for example Workday or SAP
 SuccessFactors), the board type "exa" searches their career domains with Exa
@@ -47,13 +48,13 @@ BOARDS_PATH = Path(os.environ.get("CAREER_BOARDS_PATH", str(DEFAULT_BOARDS_PATH)
 def is_accepted_location(location_text, country_code=""):
     """Return False only if the location is known and clearly not accepted.
 
-    A country code is compared with the accepted countries. A free-text
-    location is checked against the location keywords, and if no keywords are
-    configured, it is not filtered at all.
+    A country code is compared with the accepted countries, including the
+    other_countries. A free-text location is checked against the location
+    keywords, and if no keywords are configured, it is not filtered at all.
     """
     config = load_search_config()
     if country_code:
-        return country_code.upper() in config.countries
+        return country_code.upper() in config.accepted_countries
     if not location_text or not config.location_keywords:
         return True
     location_lower = location_text.lower()
@@ -296,9 +297,13 @@ def load_boards():
     return boards
 
 
-def boards_for_today(boards):
-    """Return all API boards and today's share of the Exa boards."""
-    today = date.today().toordinal()
+def boards_for_today(boards, day=None):
+    """Return all API boards and today's share of the Exa boards, leaving out
+    boards whose track is not due today (see every_days in the search
+    settings)."""
+    day = day or date.today()
+    today = day.toordinal()
+    config = load_search_config()
     selected = []
     exa_index = 0
     for board in boards:
@@ -308,7 +313,7 @@ def boards_for_today(boards):
         if exa_index % EXA_ROTATION_DAYS == today % EXA_ROTATION_DAYS:
             selected.append(board)
         exa_index += 1
-    return selected
+    return [board for board in selected if config.get_track(board["category"]).is_due(day)]
 
 
 def fetch_career_jobs():
