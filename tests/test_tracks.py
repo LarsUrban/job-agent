@@ -131,3 +131,20 @@ def test_boards_of_tracks_not_due_are_skipped(monkeypatch, tmp_path):
     other_day = date.fromordinal(7 * 300000 + 1)
     assert [board["company"] for board in careers.boards_for_today(boards, due_day)] == ["A", "B"]
     assert [board["company"] for board in careers.boards_for_today(boards, other_day)] == ["A"]
+
+
+def test_deadline(monkeypatch):
+    clock = [1000.0]
+    monkeypatch.setattr(pipeline.time, "monotonic", lambda: clock[0])
+    deadline = pipeline.Deadline(1)
+    assert not deadline.passed()
+    clock[0] += 61
+    assert deadline.passed()
+    assert deadline.passed()
+
+
+def test_max_minutes(monkeypatch):
+    monkeypatch.setenv("MAX_RUN_MINUTES", "5")
+    assert pipeline.max_minutes() == 5
+    monkeypatch.setenv("MAX_RUN_MINUTES", "soon")
+    assert pipeline.max_minutes() == pipeline.DEFAULT_MAX_MINUTES

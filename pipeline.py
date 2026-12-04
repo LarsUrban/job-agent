@@ -35,6 +35,11 @@ REMIND_STATUSES = {"new", "watch"}
 # so that Exa is not asked again for it in later runs.
 LINKEDIN_SEEN_STATUS = "linkedin_seen"
 
+# The pipeline stops starting new jobs after this many minutes, so that the
+# run ends, and the database is saved, before the time limit of the GitHub
+# workflow (90 minutes). Jobs not reached are handled in the next run.
+DEFAULT_MAX_MINUTES = 70
+
 # Jobs that fit none of the tracks are stored with this status and not scored.
 NO_TRACK_STATUS = "no_track"
 # Scored jobs that stay below the board thresholds of the search settings are
@@ -398,9 +403,33 @@ def write_summary(stats, new_jobs, min_score_to_notify):
             summary_file.write(text)
 
 
+class Deadline:
+    """Tells when the run has used up its time budget."""
+
+    def __init__(self, minutes):
+        self.end = time.monotonic() + minutes * 60
+        self.reported = False
+
+    def passed(self):
+        if time.monotonic() < self.end:
+            return False
+        if not self.reported:
+            print("\n! Time budget used up, the remaining jobs follow in the next run")
+            self.reported = True
+        return True
+
+
+def max_minutes():
+    try:
+        return float(os.environ.get("MAX_RUN_MINUTES", DEFAULT_MAX_MINUTES))
+    except ValueError:
+        return DEFAULT_MAX_MINUTES
+
+
 def main():
     global run_stats
     run_stats = RunStats()
+    deadline = Deadline(max_minutes())
     config = load_search_config()
     # Stop right away without a profile, instead of failing on every job
     load_profile()
@@ -413,18 +442,26 @@ def main():
             print(f"\n[{track.name}] Not due today, searched every {track.every_days} days")
             continue
         for query in track.queries:
+            if deadline.passed():
+                break
             print(f"\n[{track.name}] Searching: {query}")
             for job in search_jobs(query):
+                if deadline.passed():
+                    break
                 result = process_job(job, track.name)
                 if result:
                     new_jobs.append(result)
-    print("\n[career boards] Fetching jobs directly from company career pages")
-    for category, job in fetch_career_jobs():
-        result = process_job(job, category)
-        if result:
-            new_jobs.append(result)
-    print("\n[linkedin] Reading LinkedIn job alerts from Gmail")
-    new_jobs.extend(process_linkedin_alerts())
+    if not deadline.passed():
+        print("\n[career boards] Fetching jobs directly from company career pages")
+        for category, job in fetch_career_jobs():
+            if deadline.passed():
+                break
+            result = process_job(job, category)
+            if result:
+                new_jobs.append(result)
+    if not deadline.passed():
+        print("\n[linkedin] Reading LinkedIn job alerts from Gmail")
+        new_jobs.extend(process_linkedin_alerts())
     try:
         print_report(new_jobs)
         notify(new_jobs)
