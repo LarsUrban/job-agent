@@ -6,6 +6,13 @@ on:
     - cron: "43 13 * * *"
   workflow_dispatch:
 
+# Only one run at a time. A run that starts while another is still going
+# waits until it has finished, so that both do not work on the same jobs and
+# the second one does not fail when it pushes the database.
+concurrency:
+  group: daily-job-search
+  cancel-in-progress: false
+
 jobs:
   run-pipeline:
     runs-on: ubuntu-latest
